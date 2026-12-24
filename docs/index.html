@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Prueba de VinciBot</title>
+<title>VinciBot</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ff6b2c'/%3E%3Ccircle cx='11' cy='16' r='4' fill='%23fff'/%3E%3Ccircle cx='21' cy='16' r='4' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#16181d);--ink:light-dark(#17191f,#f3f3f1);--soft:light-dark(#f1f0ed,#24272e);--mute:light-dark(#5c5f68,#adb0b8);--hot:#ff6b2c}
@@ -24,80 +24,268 @@ pre{background:var(--soft);border-radius:12px;padding:12px;height:220px;overflow
 .note{color:var(--mute);font-size:14px;margin:10px 0 0}
 #bar{position:fixed;inset:auto 0 0;padding:12px 16px;background:var(--bg);border-top:1px solid var(--soft)}
 #stop{display:block;width:100%;max-width:688px;margin:auto;background:#c81e1e;color:#fff}
+nav{display:flex;gap:4px;max-width:720px;margin:16px auto 0;padding:0 16px}
+nav button{flex:1;padding:10px 4px;font-size:15px}nav button[aria-selected=true]{background:var(--ink);color:var(--bg)}
+section[hidden]{display:none}
+article{background:var(--soft);border-radius:16px;padding:16px;margin:0 0 12px}article h2{margin:0 0 4px}article p{margin:0 0 10px;color:var(--mute)}
+article button{background:var(--bg)}.go{background:var(--hot)!important;color:#1d0d04}
+label{display:block;margin:0 0 10px}output{float:right;font-weight:650;font-variant-numeric:tabular-nums}
+input[type=range]{display:block;width:100%;min-height:44px;padding:0;background:none;accent-color:var(--hot)}
+.row{display:flex;flex-wrap:wrap;gap:10px}.row button{flex:1 1 130px}
+textarea{width:100%;height:46vh;font:14px/1.5 ui-monospace,monospace;background:var(--soft);color:var(--ink);border:0;border-radius:12px;padding:12px;white-space:pre;overflow:auto;tab-size:4}
+input[type=text],select{width:100%;background:var(--soft);color:var(--ink);font:inherit;min-height:48px;border:0;border-radius:12px;padding:10px 14px;margin:0 0 10px}
+.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;max-width:360px;margin:0 auto 16px}.pad button{min-height:76px;touch-action:none;user-select:none}
+.hold{touch-action:none;user-select:none}
+progress{width:100%;height:10px;accent-color:#1d0d04;display:block;margin:0 0 10px}progress[hidden]{display:none}
+dialog{border:0;border-radius:16px;padding:20px;max-width:420px;width:calc(100% - 32px);background:var(--bg);color:var(--ink)}dialog::backdrop{background:#0009}
 </style></head><body>
-<header><div><h1>Prueba de VinciBot</h1><p id="status" role="status">Enciende el robot, cierra la app oficial y conecta.</p><button id="connect">Conectar</button></div></header>
+<header><div><h1>VinciBot</h1><p id="status" role="status">Enciende el robot, cierra la app oficial y conecta.</p><progress id="prog" max="1" value="0" hidden></progress><button id="connect">Conectar</button></div></header>
+<nav role="tablist"><button role="tab" data-tab="programas">Programas</button><button role="tab" data-tab="mando">Mando</button><button role="tab" data-tab="editor">Editor</button><button role="tab" data-tab="robot">Robot</button></nav>
 <main>
-<h2>Pruebas</h2>
-<div class="grid" id="tests"></div>
-<p class="note">Pon el robot en el suelo, con espacio libre. Esta página no graba programas en él.</p>
-<h2>Sensores</h2>
-<dl id="sensors"></dl>
+<section id="programas">
+<p class="note">Al grabar un programa se sustituye el que tenga el robot. Luego pulsa el triángulo del robot para empezar y mantén pulsado el círculo para parar.</p><br>
+<div id="gallery"></div>
+</section>
+<section id="mando" hidden>
+<p class="note">Mantén pulsado para mover y suelta para parar.</p><br>
+<label>Velocidad <output id="speedOut">40 %</output><input type="range" id="speed" min="10" max="100" step="5" value="40"></label>
+<div class="pad" id="pad"></div>
+<h2>Motor del kit</h2><div class="row" id="kit"></div>
+<h2>Gestos</h2><div class="grid" id="acts"></div>
+</section>
+<section id="editor" hidden>
+<h2>Mis programas</h2>
+<select id="mine" aria-label="Mis programas"></select>
+<input type="text" id="name" aria-label="Nombre del programa" placeholder="Nombre del programa" maxlength="40">
+<textarea id="src" aria-label="Código en MicroPython" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+<div class="row" style="margin-top:10px"><button id="burn" class="go need">Grabar en el robot</button><button id="save">Guardar</button><button id="new">Nuevo</button><button id="del">Borrar</button></div>
+<p class="note">Los programas se guardan en este navegador. No incluyas contraseñas en el código.</p>
+</section>
+<section id="robot" hidden>
+<h2>Pruebas</h2><div class="grid" id="tests"></div>
+<p class="note">Pon el robot en el suelo, con espacio libre.</p>
+<h2>Programa del robot</h2>
+<div class="row"><button id="restore" class="need">Recuperar programa anterior</button><button id="factory" class="need">Quitar programa grabado</button></div>
+<h2>Sensores</h2><dl id="sensors"></dl>
 <h2>Orden de Python</h2>
-<form id="form"><input id="code" aria-label="Orden de Python" autocapitalize="off" autocomplete="off" spellcheck="false" value="leds.show_all(0, 0, 255)"><button disabled>Enviar</button></form>
-<h2>Registro</h2>
-<pre id="log"></pre>
-<button id="copy">Copiar registro</button>
+<form id="form"><input id="code" aria-label="Orden de Python" autocapitalize="off" autocomplete="off" spellcheck="false" value="leds.show_all(0, 0, 255)"><button class="need">Enviar</button></form>
+<h2>Registro</h2><pre id="log"></pre><button id="copy">Copiar registro</button>
 <p class="note">Página no oficial, sin relación con MatataStudio. Protocolo: <a href="https://github.com/Dronakurl/vincibot">Dronakurl/vincibot</a>.</p>
+</section>
 </main>
 <div id="bar"><button id="stop" disabled>Parar</button></div>
+<dialog id="ask"><p id="askText"></p><div class="row"><button id="yes" class="go">Continuar</button><button id="no">Cancelar</button></div></dialog>
 <script type="module">
-import { VinciBot } from './vinci.js';
+import { VinciBot } from './vinci.js?v=2';
+import { PROGRAMS, TEMPLATE, MARK } from './programas.js?v=2';
 const $ = id => document.getElementById(id);
 const bot = new VinciBot(), wait = ms => new Promise(r => setTimeout(r, ms));
-let busy = false, stopped = false;
+let busy = false, stopped = false, burning = false, motorUsed = false, sensorLogged = false;
 
-const log = t => {
-  const line = `${new Date().toLocaleTimeString('es-ES')} ${t}\n`;
-  $('log').append(line); $('log').scrollTop = 1e9;
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem('vinci.' + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('vinci.' + k, JSON.stringify(v)); return true; } catch { return false; } },
 };
+const log = t => { $('log').append(`${new Date().toLocaleTimeString('es-ES')} ${t}\n`); $('log').scrollTop = 1e9; };
 const status = t => { $('status').textContent = t; };
-
-async function motor(speed) {
-  await bot.run('import extention.lego_motor as lego_motor', 147);
-  if (stopped) throw new Error('Detenido');
-  try {
-    await bot.run(`lego_motor.run(${speed})`, 147);
-    for (let i = 0; i < 15 && !stopped && bot.connected; i++) await wait(100);
-  } finally {
-    if (bot.connected && !stopped) await bot.run('lego_motor.run(0)', 147);
-  }
+const progress = v => { $('prog').hidden = v == null; $('prog').value = v ?? 0; };
+const make = (text, fn, cls = 'need') => {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = text; b.className = cls; if (fn) b.onclick = fn;
+  return b;
+};
+let answer = () => {};
+function ask(text, yes = 'Continuar', no = 'Cancelar') {
+  $('yes').textContent = yes; $('no').textContent = no;
+  $('askText').textContent = text; $('ask').showModal();
+  return new Promise(r => { answer = v => { $('ask').close(); answer = () => {}; r(v); }; });
 }
-const tests = [
-  ['Luces', async () => {
-    for (const c of ['255, 0, 0', '0, 255, 0', '0, 0, 255', '0, 0, 0']) { await bot.run(`leds.show_all(${c})`, 26); await wait(500); }
-  }],
-  ['Pantalla', () => bot.run("led_matrix.write('Hola')", 17, 40000)],
-  ['Sonido', () => bot.run("audio.effect('train', True)", 31, 30000)],
-  ['Avanzar 5 cm', () => bot.run('motion.move_position("forward", 5, "cm")', 0, 30000)],
-  ['Girar 90°', () => bot.run('motion.move_angle("right", 90, "degrees")', 1, 30000)],
-  ['Motor del kit', () => motor(50)],
-  ['Motor al revés', () => motor(-50)],
-];
+$('yes').onclick = () => answer(true);
+$('no').onclick = () => answer(false);
+$('ask').oncancel = e => { e.preventDefault(); answer(false); }; // botón Atrás o Escape
 
 function refresh() {
-  document.querySelectorAll('#tests button, #form button').forEach(b => { b.disabled = busy || !bot.connected; });
-  $('stop').disabled = !bot.connected;
+  document.querySelectorAll('.need').forEach(b => { b.disabled = busy || !bot.connected; });
+  if (store.get('backup', null) == null) $('restore').disabled = true;
+  $('stop').disabled = !bot.connected || burning;
+  $('connect').disabled = burning;
   $('connect').textContent = bot.connected ? 'Desconectar' : 'Conectar';
 }
 async function attempt(name, fn) {
   if (busy) return;
   busy = true; stopped = false; refresh(); status(`${name}…`);
-  try { await fn(); status(`${name}: terminado.`); }
+  try { status(await fn() || `${name}: terminado.`); }
   catch (e) { log(`FALLO ${name}: ${e.name} ${e.message}`); status(`${name}: ${e.message}`); }
-  finally { busy = false; refresh(); }
+  finally { busy = burning = false; progress(null); refresh(); }
 }
 
-for (const [name, fn] of tests) {
-  const b = document.createElement('button');
-  b.textContent = name; b.disabled = true; b.onclick = () => attempt(name, fn);
-  $('tests').append(b);
+// ---- Grabar
+async function burn(source, isRestore) {
+  burning = true; refresh();
+  if (!isRestore) {
+    status('Guardando una copia del programa actual…');
+    let old, failed = false;
+    try { old = await bot.readFile('/main.py', progress); }
+    catch (e) { failed = true; log(`Copia no disponible: ${e.message}`); }
+    if (old != null && !old.startsWith(MARK)) failed = !store.set('backup', old) || failed;
+    if (failed && !await ask('No he podido copiar el programa que tiene ahora el robot. Si continúas, se perderá.')) return 'Cancelado. El robot no ha cambiado.';
+  }
+  status('Grabando…'); progress(0);
+  let sent;
+  try { sent = await bot.writeMain(source, progress); }
+  catch (e) { throw new Error(`grabación incompleta (${e.message}). Vuelve a grabar antes de usar el robot`); }
+  status('Comprobando…');
+  let checked = false;
+  try {
+    const now = await bot.readFile('/main.py', progress);
+    if (now !== sent) throw new Error('lo grabado no coincide');
+    checked = true;
+  } catch (e) {
+    if (e.message === 'lo grabado no coincide') throw new Error('lo grabado no coincide con el programa. Vuelve a grabarlo');
+    log(`Sin comprobar: ${e.message}`);
+  }
+  if (checked) {
+    let canCompile = true;
+    try { await bot.run("compile('1','m','exec')", 255); } catch { canCompile = false; }
+    if (canCompile) {
+      try { await bot.run("compile(open('/main.py').read(),'m','exec')", 255); }
+      catch { throw new Error('se ha grabado, pero el código tiene un error de sintaxis'); }
+    }
+  }
+  return `Grabado${checked ? ' y comprobado' : ', sin poder comprobarlo'}. Pulsa el triángulo del robot. Si no arranca, apágalo y enciéndelo.`;
 }
+
+// ---- Galería
+for (const p of PROGRAMS) {
+  const saved = store.get('p.' + p.id, {}), val = {};
+  const card = document.createElement('article'), h = document.createElement('h2'), t = document.createElement('p');
+  h.textContent = p.name; t.textContent = p.text; card.append(h, t);
+  for (const q of p.params) {
+    const l = document.createElement('label'), o = document.createElement('output'), i = document.createElement('input');
+    Object.assign(i, { type: 'range', min: q.min, max: q.max, step: q.step, id: `${p.id}-${q.key}` });
+    i.value = saved[q.key] ?? q.def;
+    const show = () => { val[q.key] = Number(i.value); o.textContent = `${i.value} ${q.unit}`; };
+    i.oninput = () => { show(); store.set('p.' + p.id, val); };
+    show(); l.append(q.label, o, i); card.append(l);
+  }
+  const row = document.createElement('div'); row.className = 'row';
+  row.append(make('Grabar en el robot', () => attempt(p.name, () => burn(p.code(val))), 'go need'),
+    make('Editar código', () => { edit(p.name, p.code(val)); show('editor'); }, ''));
+  card.append(row); $('gallery').append(card);
+}
+
+// ---- Mando
+const speedNow = () => Number($('speed').value);
+$('speed').oninput = () => { $('speedOut').textContent = `${speedNow()} %`; };
+let held = null;
+function hold(b, start, end) {
+  b.classList.add('hold');
+  const up = () => {
+    if (held !== b) return;
+    held = null;
+    bot.run(...end).catch(e => { log(`FALLO al soltar: ${e.message}`); status(`No se ha confirmado la parada: ${e.message}. Pulsa Parar.`); });
+  };
+  b.onpointerdown = e => {
+    if (held || busy) return;
+    b.setPointerCapture(e.pointerId); held = b;
+    (async () => { for (const c of start()) await bot.run(...c); })().catch(x => { if (x.message !== 'Detenido') status(x.message); });
+  };
+  b.onpointerup = b.onpointercancel = b.onlostpointercapture = up;
+  b.oncontextmenu = e => e.preventDefault();
+  b.release = up;
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) held?.release(); });
+for (const [text, dir] of [[], ['Adelante', 'forward'], [], ['Izquierda', 'left'], [], ['Derecha', 'right'], [], ['Atrás', 'backward'], []]) {
+  if (!text) { $('pad').append(document.createElement('span')); continue; }
+  const b = make(text); $('pad').append(b);
+  hold(b, () => [[`motion.start_moving("${dir}", ${speedNow()})`, 2]], ['motion.stop_moving()', 3]);
+}
+const IMPORT = ['import extention.lego_motor as lego_motor', 147];
+for (const [text, sign] of [['Girar', ''], ['Al revés', '-']]) {
+  const b = make(text); $('kit').append(b);
+  hold(b, () => { motorUsed = true; return [IMPORT, [`lego_motor.run(${sign}${speedNow()})`, 147]]; }, ['lego_motor.run(0)', 147]);
+}
+for (const [text, code, seq] of [
+  ['Contento', "action.emotion('happy')", 11], ['Enfadado', "action.emotion('angry')", 11], ['Triste', "action.emotion('sad')", 11],
+  ['Mirar alrededor', "action.behavior('look around')", 12], ['Samba', "action.dance('samba')", 10], ['Rock', "action.dance('rock')", 10],
+  ['Sirena', "audio.effect('police car', True)", 31], ['Tren', "audio.effect('train', True)", 31]]) {
+  $('acts').append(make(text, () => attempt(text, async () => { await bot.run(code, seq, 90000); })));
+}
+
+// ---- Editor
+const mine = () => store.get('mine', {});
+function list(sel = '') {
+  $('mine').replaceChildren(new Option('Elegir programa guardado…', ''), ...Object.keys(mine()).sort().map(n => new Option(n, n)));
+  $('mine').value = sel;
+}
+const draft = () => store.set('draft', { name: $('name').value, src: $('src').value });
+function edit(name, src) { $('name').value = name; $('src').value = src; draft(); list(Object.hasOwn(mine(), name) ? name : ''); }
+$('src').oninput = $('name').oninput = draft;
+$('mine').onchange = () => { const n = $('mine').value; if (n) edit(n, mine()[n]); };
+$('new').onclick = () => edit('', TEMPLATE);
+$('save').onclick = async () => {
+  const n = $('name').value.trim();
+  if (!n) { status('Ponle un nombre para guardarlo.'); $('name').focus(); return; }
+  const all = mine();
+  if (Object.hasOwn(all, n) && all[n] !== $('src').value && $('mine').value !== n && !await ask(`Ya existe «${n}». ¿Sustituirlo?`)) return;
+  Object.defineProperty(all, n, { value: $('src').value, enumerable: true, configurable: true, writable: true });
+  status(store.set('mine', all) ? `«${n}» guardado.` : 'Este navegador no permite guardar.'); list(n);
+};
+$('del').onclick = async () => {
+  const n = $('mine').value;
+  if (!n) return status('Elige antes un programa guardado.');
+  if (!await ask(`¿Borrar «${n}» de este navegador?`)) return;
+  const all = mine(); delete all[n]; store.set('mine', all); edit('', TEMPLATE); status(`«${n}» borrado.`);
+};
+$('burn').onclick = () => attempt($('name').value.trim() || 'Mi programa', () => burn($('src').value));
+$('src').onkeydown = e => { if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); $('src').setRangeText('    ', $('src').selectionStart, $('src').selectionEnd, 'end'); draft(); } };
+{ const d = store.get('draft', null); if (d) edit(d.name, d.src); else edit('', TEMPLATE); }
+
+// ---- Pruebas
+async function motorCheck() {
+  motorUsed = true;
+  log(`--- Diagnóstico del motor. Firmware ${bot.firmware ?? 'desconocido'}`);
+  const tryRun = async c => { try { return await bot.run(c, 255); } catch (e) { if (stopped || !bot.connected) throw e; return null; } };
+  for (const c of ["__import__('uos').uname()", "__import__('uos').listdir('/extention')", IMPORT[0], 'lego_motor.get_version()',
+    "__import__('system_state').get_extention_flag(2)"]) await tryRun(c);
+  try {
+    for (const v of [100, -100]) {
+      if (stopped) throw new Error('Detenido');
+      status(`Motor al ${v} %: míralo…`);
+      await bot.run(`lego_motor.run(${v})`, 147);
+      await tryRun('(lego_motor.pwm1.freq(), lego_motor.pwm1.duty(), lego_motor.pwm2.duty())');
+      for (let i = 0; i < 25 && !stopped && bot.connected; i++) await wait(100);
+    }
+  } finally { if (bot.connected && !stopped) await bot.run('lego_motor.run(0)', 147); }
+  const moved = await ask('¿Se ha movido el motor?', 'Sí', 'No');
+  log(`Motor movido: ${moved ? 'SÍ' : 'NO'}`);
+  return moved ? 'El motor funciona.' : 'Copia el registro y envíaselo a Claude.';
+}
+for (const [name, fn] of [
+  ['Diagnóstico del motor', motorCheck],
+  ['Luces', async () => { for (const c of ['255, 0, 0', '0, 255, 0', '0, 0, 255', '0, 0, 0']) { await bot.run(`leds.show_all(${c})`, 26); await wait(500); } }],
+  ['Pantalla', async () => { await bot.run("led_matrix.write('Hola')", 17, 40000); }],
+  ['Avanzar 5 cm', async () => { await bot.run('motion.move_position("forward", 5, "cm")', 0, 30000); }],
+  ['Girar 90°', async () => { await bot.run('motion.move_angle("right", 90, "degrees")', 1, 30000); }],
+]) $('tests').append(make(name, () => attempt(name, fn)));
+
+$('restore').onclick = async () => {
+  if (await ask('Se grabará en el robot la copia del programa que tenía antes de usar esta página.')) attempt('Recuperar', () => burn(store.get('backup', ''), true));
+};
+$('factory').onclick = async () => {
+  if (await ask('Se borrará el programa grabado y el robot se reiniciará. La web oficial hace lo mismo para quitar un programa.')) attempt('Quitar programa', async () => {
+    await bot.run("__import__('uos').remove('/main.py')", 255);
+    try { await bot.run("__import__('machine').reset()", 255, 2000); } catch { /* se reinicia sin contestar */ }
+    return 'Programa quitado. El robot se está reiniciando: vuelve a conectar.';
+  });
+};
 const cells = {};
 for (const n of ['Distancia', 'Ruido', 'Luz izq. / der.', 'Suelo (5 sensores)', 'Color RGB', 'Volumen']) {
   const d = document.createElement('div'), t = document.createElement('dt'), v = document.createElement('dd');
   t.textContent = n; v.textContent = '–'; d.append(t, v); $('sensors').append(d); cells[n] = v;
 }
 bot.addEventListener('sensors', ({ detail: s }) => {
+  if (!sensorLogged) { sensorLogged = true; log(`Sensores: ${JSON.stringify(s)}`); }
   cells['Distancia'].textContent = `${s.distance} cm`;
   cells['Ruido'].textContent = s.sound;
   cells['Luz izq. / der.'].textContent = s.light.join(' / ');
@@ -106,34 +294,44 @@ bot.addEventListener('sensors', ({ detail: s }) => {
   cells['Volumen'].textContent = `${s.volume} %`;
 });
 bot.addEventListener('log', e => log(e.detail));
-bot.addEventListener('gone', () => { log('Desconectado'); status('Desconectado.'); refresh(); });
+bot.addEventListener('gone', () => { log('Desconectado'); status('Desconectado.'); held = null; motorUsed = false; sensorLogged = false; refresh(); });
 
 $('connect').onclick = async () => {
   if (bot.connected) return bot.disconnect();
   if (!navigator.bluetooth) return status('Este navegador no permite Bluetooth. Abre la página en Chrome para Android.');
-  $('connect').disabled = true; status('Conectando…');
+  busy = true; refresh(); $('connect').disabled = true; status('Conectando… puede tardar unos segundos.');
   try {
     await bot.connect();
-    status(`Conectado a ${bot.device.name}. Firmware ${bot.firmware ?? 'desconocido'}.`);
+    const old = bot.firmware && bot.firmware.localeCompare('1.2.3', undefined, { numeric: true }) < 0;
+    status(`Conectado. Firmware ${bot.firmware ?? 'desconocido'}.${old ? ' El motor del kit necesita la 1.2.3 o posterior.' : ''}`);
   } catch (e) {
     log(`FALLO al conectar: ${e.name} ${e.message}`);
     status(e.name === 'NotFoundError' ? 'No se ha elegido ningún robot.' : `No se ha podido conectar: ${e.message}`);
-  } finally { $('connect').disabled = false; refresh(); }
+  } finally { busy = false; $('connect').disabled = false; refresh(); }
 };
 $('stop').onclick = async () => {
-  stopped = true;
+  stopped = true; held = null;
   try {
     try { await bot.stop(); }
-    finally { if (motorUsed()) await bot.run('lego_motor.run(0)', 147, 3000); }
+    finally { if (motorUsed) await bot.run('lego_motor.run(0)', 147, 3000); }
     status('Parado.');
   } catch (e) { log(`FALLO al parar: ${e.message}`); status(e.message); }
 };
-const motorUsed = () => $('log').textContent.includes('lego_motor.run(');
-$('form').onsubmit = e => { e.preventDefault(); attempt('Orden', () => bot.run($('code').value.trim(), 255, 30000)); };
+$('form').onsubmit = e => { e.preventDefault(); if ($('code').value.includes('lego_motor')) motorUsed = true; attempt('Orden', async () => `Respuesta: ${await bot.run($('code').value.trim(), 255, 30000)}`); };
 $('copy').onclick = async () => {
   try { await navigator.clipboard.writeText($('log').textContent); status('Registro copiado.'); }
   catch { getSelection().selectAllChildren($('log')); status('Mantén pulsado el texto para copiarlo.'); }
 };
-log(navigator.userAgent);
-if (!navigator.bluetooth) status('Este navegador no permite Bluetooth. Abre la página en Chrome para Android.');
+
+// ---- Pestañas
+function show(id) {
+  if (!['programas', 'mando', 'editor', 'robot'].includes(id)) id = 'programas';
+  held?.release();
+  document.querySelectorAll('main > section').forEach(x => { x.hidden = x.id !== id; });
+  document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === id));
+  history.replaceState(null, '', '#' + id); scrollTo(0, 0);
+}
+document.querySelectorAll('nav button').forEach(b => { b.onclick = () => show(b.dataset.tab); });
+show(location.hash.slice(1));
+log(navigator.userAgent); refresh();
 </script></body></html>

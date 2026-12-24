@@ -30,6 +30,9 @@ export function pack(data) {
   return Uint8Array.from(out);
 }
 
+// Como la web oficial: lo que no es ASCII viaja como \uXXXX.
+export const toAscii = s => s.replace(/\r\n?/g, '\n').replace(/[^\x00-\x7f]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+
 export class Unpacker {
   raw = null;
   esc = false;
@@ -84,8 +87,9 @@ export class VinciBot extends EventTarget {
       await this.rx.startNotifications();
       this.tx = tx;
       this.#log('Canal Bluetooth abierto');
-      if (!await this.#ask([0x7e, 2, 2, 0, 0], d => d[0] === 0x7e, 3000)) this.#log('Aviso: sin respuesta al saludo');
-      const v = await this.#ask([1, 1], d => d[0] === 1 && d.length >= 5, 3000);
+      // La web oficial espera hasta 4 s y repite una vez: el robot tarda unos 3 s en saludar.
+      if (!await this.#askTwice([0x7e, 2, 2, 0, 0], d => d[0] === 0x7e, 4500)) this.#log('Aviso: sin respuesta al saludo');
+      const v = await this.#askTwice([1, 1], d => d[0] === 1 && d.length >= 5, 3500);
       this.firmware = v ? v.slice(2, 5).join('.') : null;
       this.#log(`Firmware: ${this.firmware ?? 'sin respuesta'}`);
     } catch (e) {
@@ -127,7 +131,7 @@ export class VinciBot extends EventTarget {
         });
       } else if (this.#waiting?.match(d)) {
         this.#waiting.resolve(d);
-      } else if (d[0] !== 0x70) {
+      } else if (d[0] !== 0x70 && d[0] !== 0x87) { // 0x87: aviso periódico con el tipo de robot
         this.#log(`Mensaje sin interpretar: ${d.map(b => b.toString(16).padStart(2, '0')).join(' ')}`);
       }
     }
@@ -137,7 +141,11 @@ export class VinciBot extends EventTarget {
     const packet = pack(data);
     const job = this.#writes.then(async () => {
       if (!this.tx) throw new Error('No hay conexión con el robot');
-      for (let i = 0; i < packet.length; i += 20) await this.tx.writeValueWithResponse(packet.slice(i, i + 20));
+      for (let i = 0; i < packet.length; i += 20) {
+        // Antes del último trozo se olvida el mensaje anterior: la respuesta puede ser idéntica y no es una copia.
+        if (i + 20 >= packet.length) this.#last = ['', 0];
+        await this.tx.writeValueWithResponse(packet.slice(i, i + 20));
+      }
     });
     this.#writes = job.catch(() => {});
     return job;
@@ -159,6 +167,48 @@ export class VinciBot extends EventTarget {
       clearTimeout(timer);
       if (this.#waiting === entry) this.#waiting = null;
     }
+  }
+
+  async #askTwice(data, match, timeout) {
+    return await this.#ask(data, match, timeout) ?? await this.#ask(data, match, timeout);
+  }
+
+  // Lee un archivo del robot por trozos. Devuelve null si no existe.
+  async readFile(path, progress = () => {}) {
+    const [, dir, name] = path.match(/^(.*\/)([^/]+)$/);
+    if (await this.run(`'${name}' in __import__('uos').listdir('${dir}')`, 255) !== 'True') return null;
+    const size = Number(await this.run(`__import__('uos').stat('${path}')[6]`, 255));
+    if (!Number.isInteger(size)) throw new Error('El robot no ha dado el tamaño del archivo');
+    const bytes = [];
+    while (bytes.length < size) {
+      const hex = await this.run(`__import__('ubinascii').hexlify(open('${path}','rb').read()[${bytes.length}:${bytes.length + 90}]).decode()`, 255);
+      if (!/^([0-9a-f]{2})+$/.test(hex)) throw new Error('El robot no ha devuelto el contenido del archivo');
+      for (let i = 0; i < hex.length; i += 2) bytes.push(parseInt(hex.slice(i, i + 2), 16));
+      progress(bytes.length / size);
+    }
+    return new TextDecoder().decode(Uint8Array.from(bytes));
+  }
+
+  // Graba /main.py igual que la web oficial: parar, crear con su tamaño y enviar bloques.
+  async writeMain(source, progress = () => {}) {
+    const text = toAscii(source), bytes = new TextEncoder().encode(text), n = bytes.length;
+    if (!n) throw new Error('El programa está vacío');
+    this.#log(`Grabando /main.py (${n} bytes)`);
+    await this.#send([132]);
+    await pause(1000);
+    const step = async (data, type, what) => {
+      const d = await this.#ask(data, a => a[0] === type, 6000);
+      if (!d) throw new Error(`${what}: el robot no ha respondido`);
+      if (d[3]) throw new Error(`${what}: error ${d[3]}`);
+    };
+    await step([117, 112, 80, n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255, ...new TextEncoder().encode('/main.py')], 117, 'Crear el archivo');
+    for (let i = 0, at = 0; at < n; i++, at += 240) {
+      const part = bytes.slice(at, at + 240);
+      await step([118, 112, 81, i >> 8, i & 255, part.length, ...part], 118, `Bloque ${i + 1}`);
+      progress(Math.min(1, (at + 240) / n));
+    }
+    this.#log('Grabación enviada');
+    return text;
   }
 
   // Ejecuta una orden de MicroPython y devuelve su resultado como texto.

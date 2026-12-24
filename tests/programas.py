@@ -1,0 +1,54 @@
+"""Ejecuta cada programa contra un robot falso: triangulo, unos segundos y circulo."""
+import itertools, json, subprocess, sys, types, random
+JS = """import('./docs/programas.js').then(({PROGRAMS,TEMPLATE})=>{const o=[['plantilla',TEMPLATE]];
+for(const p of PROGRAMS)for(const f of['min','def','max'])o.push([p.id+' '+f,p.code(Object.fromEntries(p.params.map(q=>[q.key,q[f]])))]);console.log(JSON.stringify(o))})"""
+progs = json.loads(subprocess.run(['node', '-e', JS], capture_output=True, check=True).stdout)
+SONGS = {'jingle bells', 'twinkle', 'ode to joy', 'happy birthday to you'}
+def simulate(name, src, limit):
+    assert src.isascii(), name
+    clock, calls, rnd = [0], [], random.Random(1)
+    ends = {}
+    def rec(n, ret=None, ms=5):
+        def f(*a):
+            clock[0] += ms; calls.append((n,) + a)
+            return ret() if callable(ret) else ret
+        return f
+    def wheel(w, s): assert w in 'LR' and -100 <= s <= 100; ends['wheel' + w] = s; clock[0] += 5; calls.append(('wheel', w, s))
+    def start(d, s): assert d in ('forward', 'backward', 'left', 'right') and 0 <= s <= 100; ends['move'] = s; clock[0] += 5; calls.append(('start', d, s))
+    def stop(): ends.update(move=0, wheelL=0, wheelR=0)
+    def turn(d, n, u): assert isinstance(n, int) and u == 'degrees'; calls.append(('turn', n)); clock[0] += 500
+    def sing(n, w): assert n in SONGS; clock[0] += 5000; calls.append(('sing', n))
+    def lego(s): assert -100 <= s <= 100; ends['lego'] = s; calls.append(('lego', s)); clock[0] += 5
+    ns = types.SimpleNamespace
+    handlers = []
+    class Ev:
+        def __getattr__(self, k): assert k == 'button_triangle_pressed', k; return lambda f: handlers.append(f) or f
+    t = types.ModuleType('time')
+    t.sleep = lambda s: clock.__setitem__(0, clock[0] + int(s * 1000))
+    t.ticks_ms = lambda: clock[0]; t.ticks_add = lambda a, b: a + b; t.ticks_diff = lambda a, b: a - b
+    ext, lm = types.ModuleType('extention'), types.ModuleType('extention.lego_motor'); lm.run = lego; ext.lego_motor = lm
+    old = sys.modules['time']; sys.modules.update({'time': t, 'extention': ext, 'extention.lego_motor': lm})
+    env = dict(event=Ev(),
+        button=ns(is_pressed=lambda b: b == 'circular' and clock[0] > limit),
+        motion=ns(start_moving=start, stop_moving=stop, move_position=rec('move', ms=500), move_angle=turn, motor_pwm=wheel),
+        leds=ns(show_all=lambda r, g, b: [0 <= x <= 255 or 1 / 0 for x in (r, g, b)] and calls.append(('leds', r, g, b))),
+        led_matrix=ns(write=rec('write', ms=2000), clear=rec('clear')),
+        audio=ns(effect=rec('effect', ms=3000), play_tone=rec('tone', ms=300), sing=sing),
+        action=ns(dance=rec('dance', ms=8000), emotion=rec('emotion', ms=2000)),
+        sensor=ns(get_obstacle_avoidance_value=lambda: rnd.uniform(3, 60), is_line_following_sensor_detected=lambda n, v: rnd.random() < .5,
+            is_color_detected=lambda c: rnd.random() < .2, get_brightness=lambda s: rnd.randint(0, 100), loudness=lambda: rnd.randint(0, 100)))
+    try:
+        exec(compile(src, name, 'exec'), env)
+        assert len(handlers) == 1 and not calls, f'{name}: no debe moverse al encender'
+        handlers[0]()
+        assert not any(ends.values()), f'{name}: queda algo en marcha {ends}'
+        assert env['activo'] is False and (limit < 1000 or len(calls) > 2), f'{name}: no hace nada'
+    finally: sys.modules['time'] = old
+    return calls, clock[0]
+for name, src in progs:
+    for limit in (300, 20000):
+        calls, end = simulate(name, src, limit)
+        assert end < limit + 20000, f'{name}: tarda demasiado en parar ({end})'
+    if name.startswith('figuras'):
+        c, _ = simulate(name, src, 10**9); assert sum(x[1] for x in c if x[0] == 'turn') == 360
+print(len(progs), 'variantes correctas')
