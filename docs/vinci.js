@@ -175,7 +175,7 @@ export class VinciBot extends EventTarget {
 
   // Lee un archivo del robot por trozos. Devuelve null si no existe.
   async readFile(path, progress = () => {}) {
-    const [, dir, name] = path.match(/^(.*\/)([^/]+)$/);
+    const cut = path.lastIndexOf('/'), dir = path.slice(0, cut) || '/', name = path.slice(cut + 1);
     if (await this.run(`'${name}' in __import__('uos').listdir('${dir}')`, 255) !== 'True') return null;
     const size = Number(await this.run(`__import__('uos').stat('${path}')[6]`, 255));
     if (!Number.isInteger(size)) throw new Error('El robot no ha dado el tamaño del archivo');
@@ -189,11 +189,11 @@ export class VinciBot extends EventTarget {
     return new TextDecoder().decode(Uint8Array.from(bytes));
   }
 
-  // Graba /main.py igual que la web oficial: parar, crear con su tamaño y enviar bloques.
-  async writeMain(source, progress = () => {}) {
+  // Graba un archivo igual que la web oficial: parar, crear con su tamaño y enviar bloques.
+  async writeFile(path, source, progress = () => {}) {
     const text = toAscii(source), bytes = new TextEncoder().encode(text), n = bytes.length;
-    if (!n) throw new Error('El programa está vacío');
-    this.#log(`Grabando /main.py (${n} bytes)`);
+    if (!n) throw new Error('El archivo está vacío');
+    this.#log(`Grabando ${path} (${n} bytes)`);
     await this.#send([132]);
     await pause(1000);
     const step = async (data, type, what) => {
@@ -201,7 +201,7 @@ export class VinciBot extends EventTarget {
       if (!d) throw new Error(`${what}: el robot no ha respondido`);
       if (d[3]) throw new Error(`${what}: error ${d[3]}`);
     };
-    await step([117, 112, 80, n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255, ...new TextEncoder().encode('/main.py')], 117, 'Crear el archivo');
+    await step([117, 112, 80, n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255, ...new TextEncoder().encode(path)], 117, 'Crear el archivo');
     for (let i = 0, at = 0; at < n; i++, at += 240) {
       const part = bytes.slice(at, at + 240);
       await step([118, 112, 81, i >> 8, i & 255, part.length, ...part], 118, `Bloque ${i + 1}`);
@@ -212,16 +212,17 @@ export class VinciBot extends EventTarget {
   }
 
   // Ejecuta una orden de MicroPython y devuelve su resultado como texto.
-  run(code, seq = 0, timeout = 10000) {
+  // Con quiet no se anota en el registro (para consultas repetidas).
+  run(code, seq = 0, timeout = 10000, quiet = false) {
     const epoch = this.#epoch;
     const job = this.#queue.then(async () => {
       if (epoch !== this.#epoch) throw new Error('Detenido');
       if (/[^\x20-\x7e]/.test(code)) throw new Error('Usa una sola línea, sin tildes ni eñes');
-      this.#log(`> ${code}`);
+      if (!quiet) this.#log(`> ${code}`);
       const d = await this.#ask([0x70, 0, seq, ...new TextEncoder().encode(code)], a => a[0] === 0x70 && a[2] === seq, timeout);
       if (!d) throw new Error('El robot no ha respondido a tiempo');
       const text = new TextDecoder().decode(Uint8Array.from(d.slice(4)));
-      this.#log(`< ${d[3] === 0 ? 'OK' : 'ERROR ' + d[3]} ${text}`);
+      if (!quiet || d[3] !== 0) this.#log(`< ${d[3] === 0 ? 'OK' : 'ERROR ' + d[3]} ${text}`);
       if (d[3] !== 0) throw new Error(`El robot ha rechazado la orden (${text || d[3]})`);
       await pause(80);
       return text;

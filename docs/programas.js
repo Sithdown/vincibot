@@ -212,7 +212,59 @@ def programa():
                 return
         time.sleep(0.02)
 `) },
-  { id: 'motor', name: 'Motor del kit', text: 'Mueve el motor del Creator Kit a un lado y a otro. Pendiente de que tu motor funcione.',
+  { id: 'mando', name: 'Mando infrarrojo', text: 'Conduce con el mando oficial: flechas para moverte, 1, 2 y 3 para la velocidad, y las teclas de luz, música y baile.',
+    params: [],
+    code: () => wrap('Mando infrarrojo', `
+# Por si el firmware da el numero de la tecla en vez del nombre
+numeros = {1: 'volume', 2: 'mode', 3: 'speed', 4: 'forward', 5: 'left', 6: 'play', 7: 'right',
+    8: 'backward', 9: 'dance', 10: 'led', 11: 'music', 12: '1', 13: '2', 14: '3'}
+velocidades = {'1': 30, '2': 60, '3': 100}
+luces = ((0, 0, 0), (0, 0, 200), (0, 200, 0), (200, 0, 0), (200, 120, 0))
+
+def programa():
+    velocidad = 60
+    luz = 1
+    marcha = None
+    anterior = None
+    visto = time.ticks_ms()
+    leds.show_all(0, 0, 200)
+    while seguir():
+        codigo = sensor.get_ir_code()
+        tecla = numeros.get(codigo, codigo)
+        ahora = time.ticks_ms()
+        if not tecla:
+            # El mando repite la senal: se espera un poco antes de darla por perdida
+            if time.ticks_diff(ahora, visto) > 300:
+                if marcha:
+                    motion.stop_moving()
+                marcha = None
+                anterior = None
+            time.sleep(0.03)
+            continue
+        visto = ahora
+        if tecla in ('forward', 'backward', 'left', 'right'):
+            if marcha != tecla:
+                motion.start_moving(tecla, velocidad)
+                marcha = tecla
+        elif tecla != anterior:
+            if marcha:
+                motion.stop_moving()
+                marcha = None
+            if tecla in velocidades:
+                velocidad = velocidades[tecla]
+            elif tecla == 'led':
+                luz = (luz + 1) % len(luces)
+                r, g, b = luces[luz]
+                leds.show_all(r, g, b)
+            elif tecla == 'music':
+                audio.play_tone(72, 0.3)
+            elif tecla == 'dance':
+                action.dance('samba')
+                visto = time.ticks_ms()
+        anterior = tecla
+        time.sleep(0.03)
+`) },
+  { id: 'motor', name: 'Motor del kit', text: 'Mueve el motor del Creator Kit a un lado y a otro. Antes, comprueba en Robot que se mueve.',
     params: [{ key: 'v', label: 'Potencia', min: 30, max: 100, step: 5, def: 100, unit: '%' }, { key: 't', label: 'Tiempo por sentido', min: 1, max: 10, step: 1, def: 2, unit: 's' }],
     code: p => wrap('Motor del kit', `
 def programa():
@@ -228,6 +280,36 @@ def programa():
         lego_motor.run(0)
 `, 'import extention.lego_motor as lego_motor') },
 ];
+
+// Módulo propio, con las mismas funciones que el oficial. Su versión es menor
+// para que la web oficial pueda volver a instalar el suyo.
+export const MOTOR_MODULE = `${MARK}: modulo del motor del kit
+import machine
+
+version = 1.0
+pwm1 = None
+pwm2 = None
+
+def get_version():
+    return version
+
+def _pin(numero, potencia):
+    pin = machine.Pin(numero, machine.Pin.OUT)
+    machine.PWM(pin).deinit()
+    pwm = machine.PWM(pin)
+    pwm.freq(20000)
+    pwm.duty(potencia * 1023 // 100)
+    return pwm
+
+def init():
+    run(0)
+
+def run(speed):
+    global pwm1, pwm2
+    speed = max(-100, min(100, int(speed)))
+    pwm1 = _pin(7, max(speed, 0))
+    pwm2 = _pin(11, max(-speed, 0))
+`;
 
 export const TEMPLATE = wrap('Mi programa', `
 def programa():

@@ -64,6 +64,9 @@ dialog{border:0;border-radius:16px;padding:20px;max-width:420px;width:calc(100% 
 <section id="robot" hidden>
 <h2>Pruebas</h2><div class="grid" id="tests"></div>
 <p class="note">Pon el robot en el suelo, con espacio libre.</p>
+<h2>Motor del kit</h2>
+<div class="row"><button id="module" class="need">Instalar módulo del motor</button><button id="oldModule" class="need">Recuperar módulo anterior</button></div>
+<p class="note">Instálalo solo si la prueba del motor te lo indica.</p>
 <h2>Programa del robot</h2>
 <div class="row"><button id="restore" class="need">Recuperar programa anterior</button><button id="factory" class="need">Quitar programa grabado</button></div>
 <h2>Sensores</h2><dl id="sensors"></dl>
@@ -76,11 +79,11 @@ dialog{border:0;border-radius:16px;padding:20px;max-width:420px;width:calc(100% 
 <div id="bar"><button id="stop" disabled>Parar</button></div>
 <dialog id="ask"><p id="askText"></p><div class="row"><button id="yes" class="go">Continuar</button><button id="no">Cancelar</button></div></dialog>
 <script type="module">
-import { VinciBot } from './vinci.js?v=2';
-import { PROGRAMS, TEMPLATE, MARK } from './programas.js?v=2';
+import { VinciBot } from './vinci.js?v=3';
+import { PROGRAMS, TEMPLATE, MARK, MOTOR_MODULE } from './programas.js?v=3';
 const $ = id => document.getElementById(id);
 const bot = new VinciBot(), wait = ms => new Promise(r => setTimeout(r, ms));
-let busy = false, stopped = false, burning = false, motorUsed = false, sensorLogged = false;
+let busy = false, stopped = false, burning = false, motorStop = null, sensorLogged = false;
 
 const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem('vinci.' + k)) ?? d; } catch { return d; } },
@@ -107,6 +110,7 @@ $('ask').oncancel = e => { e.preventDefault(); answer(false); }; // botón Atrá
 function refresh() {
   document.querySelectorAll('.need').forEach(b => { b.disabled = busy || !bot.connected; });
   if (store.get('backup', null) == null) $('restore').disabled = true;
+  if (store.get('motorBackup', null) == null) $('oldModule').disabled = true;
   $('stop').disabled = !bot.connected || burning;
   $('connect').disabled = burning;
   $('connect').textContent = bot.connected ? 'Desconectar' : 'Conectar';
@@ -132,7 +136,7 @@ async function burn(source, isRestore) {
   }
   status('Grabando…'); progress(0);
   let sent;
-  try { sent = await bot.writeMain(source, progress); }
+  try { sent = await bot.writeFile('/main.py', source, progress); }
   catch (e) { throw new Error(`grabación incompleta (${e.message}). Vuelve a grabar antes de usar el robot`); }
   status('Comprobando…');
   let checked = false;
@@ -200,10 +204,10 @@ for (const [text, dir] of [[], ['Adelante', 'forward'], [], ['Izquierda', 'left'
   const b = make(text); $('pad').append(b);
   hold(b, () => [[`motion.start_moving("${dir}", ${speedNow()})`, 2]], ['motion.stop_moving()', 3]);
 }
-const IMPORT = ['import extention.lego_motor as lego_motor', 147];
+const IMPORT = ['import extention.lego_motor as lego_motor', 147], MODULE_OFF = ['lego_motor.run(0)'];
 for (const [text, sign] of [['Girar', ''], ['Al revés', '-']]) {
   const b = make(text); $('kit').append(b);
-  hold(b, () => { motorUsed = true; return [IMPORT, [`lego_motor.run(${sign}${speedNow()})`, 147]]; }, ['lego_motor.run(0)', 147]);
+  hold(b, () => { motorStop = MODULE_OFF; return [IMPORT, [`lego_motor.run(${sign}${speedNow()})`, 147]]; }, ['lego_motor.run(0)', 147]);
 }
 for (const [text, code, seq] of [
   ['Contento', "action.emotion('happy')", 11], ['Enfadado', "action.emotion('angry')", 11], ['Triste', "action.emotion('sad')", 11],
@@ -242,27 +246,87 @@ $('src').onkeydown = e => { if (e.key === 'Tab' && !e.shiftKey) { e.preventDefau
 { const d = store.get('draft', null); if (d) edit(d.name, d.src); else edit('', TEMPLATE); }
 
 // ---- Pruebas
+const quietRun = async c => { try { return await bot.run(c, 255); } catch (e) { if (stopped || !bot.connected) throw e; return null; } };
+// Apaga el motor por todas las vías; que falle una no impide las demás.
+async function motorOff(orders = motorStop, timeout) {
+  let failed;
+  for (const c of orders) try { await bot.run(c, 147, timeout); } catch (e) { failed ??= e; }
+  if (failed) throw failed;
+}
+const PIN = (n, v) => `kit_${n}=kit.Pin(${n},kit.Pin.OUT,value=${v})`;
+const PWM = n => [`kit_p${n}=kit.PWM(kit.Pin(${n},kit.Pin.OUT))`, `kit_p${n}.freq(20000)`];
+const WAYS = [
+  { name: 'módulo del robot', ready: [IMPORT[0]], on: ['lego_motor.run(100)'], back: ['lego_motor.run(-100)'], off: MODULE_OFF },
+  { name: 'control directo', ready: ["kit=__import__('machine')", ...PWM(7), ...PWM(11)],
+    on: ['kit_p11.duty(0)', 'kit_p7.duty(1023)'], back: ['kit_p7.duty(0)', 'kit_p11.duty(1023)'], off: ['kit_p7.duty(0)', 'kit_p11.duty(0)', 'kit_p7.deinit()', 'kit_p11.deinit()'] },
+  { name: 'pines a plena potencia', ready: ["kit=__import__('machine')"],
+    on: [PIN(11, 0), PIN(7, 1)], back: [PIN(7, 0), PIN(11, 1)], off: [PIN(7, 0), PIN(11, 0)] },
+];
 async function motorCheck() {
-  motorUsed = true;
-  log(`--- Diagnóstico del motor. Firmware ${bot.firmware ?? 'desconocido'}`);
-  const tryRun = async c => { try { return await bot.run(c, 255); } catch (e) { if (stopped || !bot.connected) throw e; return null; } };
-  for (const c of ["__import__('uos').uname()", "__import__('uos').listdir('/extention')", IMPORT[0], 'lego_motor.get_version()',
-    "__import__('system_state').get_extention_flag(2)"]) await tryRun(c);
-  try {
-    for (const v of [100, -100]) {
-      if (stopped) throw new Error('Detenido');
-      status(`Motor al ${v} %: míralo…`);
-      await bot.run(`lego_motor.run(${v})`, 147);
-      await tryRun('(lego_motor.pwm1.freq(), lego_motor.pwm1.duty(), lego_motor.pwm2.duty())');
-      for (let i = 0; i < 25 && !stopped && bot.connected; i++) await wait(100);
-    }
-  } finally { if (bot.connected && !stopped) await bot.run('lego_motor.run(0)', 147); }
-  const moved = await ask('¿Se ha movido el motor?', 'Sí', 'No');
-  log(`Motor movido: ${moved ? 'SÍ' : 'NO'}`);
-  return moved ? 'El motor funciona.' : 'Copia el registro y envíaselo a Claude.';
+  log(`--- Prueba del motor. Firmware ${bot.firmware ?? 'desconocido'}`);
+  for (const c of ["__import__('uos').uname()", "__import__('uos').listdir('/extention')", IMPORT[0], 'lego_motor.get_version()']) await quietRun(c);
+  for (const [i, w] of WAYS.entries()) {
+    const title = `Prueba ${i + 1} de ${WAYS.length} (${w.name})`;
+    log(`-- ${title}`);
+    let ran = true;
+    for (const c of w.ready) if (await quietRun(c) == null) ran = false;
+    motorStop = w.off;
+    try {
+      for (const orders of ran ? [w.on, w.back] : []) {
+        status(`${title}: mira el motor…`);
+        for (const c of orders) if (await quietRun(c) == null) ran = false;
+        for (let k = 0; k < 20 && !stopped && bot.connected; k++) await wait(100);
+        if (stopped) throw new Error('Detenido');
+      }
+    } finally { if (bot.connected && !stopped) await motorOff(w.off).catch(e => { if (ran) throw e; }); }
+    if (!ran) { log('El robot no admite esta prueba'); continue; }
+    const moved = await ask(`${title}: ¿se ha movido el motor?`, 'Sí', 'No');
+    log(`Motor movido: ${moved ? 'SÍ' : 'NO'}`);
+    if (!moved) continue;
+    return i === 0 ? 'El motor funciona. Ya puedes usarlo en Mando y en Programas.'
+      : i === 1 ? 'El motor funciona con control directo. Pulsa «Instalar módulo del motor» para usarlo en Mando y en Programas.'
+      : 'El motor funciona, pero solo a plena potencia. Copia el registro y envíaselo a Claude.';
+  }
+  return 'El motor no se ha movido. Revisa el cable y actualiza el firmware. Copia el registro y envíaselo a Claude.';
+}
+const MODULE = '/extention/lego_motor.py';
+async function installModule(source, isRestore) {
+  burning = true; refresh();
+  status('Guardando una copia del módulo actual…');
+  if (await quietRun("__import__('uos').listdir('/extention')") == null) await quietRun("__import__('uos').mkdir('/extention')");
+  if (!isRestore) {
+    let old, failed = false;
+    try { old = await bot.readFile(MODULE, progress); }
+    catch (e) { if (!bot.connected) throw e; failed = true; log(`Copia no disponible: ${e.message}`); }
+    if (old && !old.startsWith(MARK)) failed = !store.set('motorBackup', old) || failed;
+    if (failed && !await ask('No he podido copiar el módulo del motor que tiene ahora el robot. Si continúas, se perderá. La web oficial puede volver a instalarlo.')) return 'Cancelado. El robot no ha cambiado.';
+  }
+  status('Instalando…'); progress(0);
+  const sent = await bot.writeFile(MODULE, source, progress);
+  status('Comprobando…');
+  if (await bot.readFile(MODULE, progress) !== sent) throw new Error('lo grabado no coincide. Vuelve a instalarlo');
+  // El robot conserva en memoria el módulo anterior: se descarta para cargar el nuevo.
+  await quietRun("__import__('sys').modules.pop('extention.lego_motor', None)");
+  await bot.run(IMPORT[0], 147);
+  log(`Módulo del motor: versión ${await quietRun('lego_motor.get_version()')}`);
+  return isRestore ? 'Módulo anterior recuperado. Apaga y enciende el robot.' : 'Módulo instalado. Pulsa «Probar motor del kit».';
+}
+async function irCheck() {
+  const seen = new Set();
+  log('--- Prueba del mando infrarrojo');
+  for (const end = Date.now() + 15000; Date.now() < end && !stopped && bot.connected;) {
+    const r = await bot.run('sensor.get_ir_code()', 255, 5000, true);
+    if (!['', '0', 'None', 'False'].includes(r) && !seen.has(r)) { seen.add(r); log(`Tecla del mando: ${r}`); }
+    status(`Apunta al robot y pulsa varias teclas del mando… ${[...seen].join(', ')}`);
+    await wait(50);
+  }
+  if (stopped) return 'Parado.';
+  if (!seen.size) log('Ninguna tecla recibida');
+  return seen.size ? `El mando funciona. Teclas recibidas: ${[...seen].join(', ')}.` : 'No ha llegado ninguna tecla. Comprueba la pila y que sea el mando oficial.';
 }
 for (const [name, fn] of [
-  ['Diagnóstico del motor', motorCheck],
+  ['Probar motor del kit', motorCheck],
+  ['Probar mando infrarrojo', irCheck],
   ['Luces', async () => { for (const c of ['255, 0, 0', '0, 255, 0', '0, 0, 255', '0, 0, 0']) { await bot.run(`leds.show_all(${c})`, 26); await wait(500); } }],
   ['Pantalla', async () => { await bot.run("led_matrix.write('Hola')", 17, 40000); }],
   ['Avanzar 5 cm', async () => { await bot.run('motion.move_position("forward", 5, "cm")', 0, 30000); }],
@@ -271,6 +335,10 @@ for (const [name, fn] of [
 
 $('restore').onclick = async () => {
   if (await ask('Se grabará en el robot la copia del programa que tenía antes de usar esta página.')) attempt('Recuperar', () => burn(store.get('backup', ''), true));
+};
+$('module').onclick = () => attempt('Instalar módulo', () => installModule(MOTOR_MODULE));
+$('oldModule').onclick = async () => {
+  if (await ask('Se volverá a grabar el módulo del motor que tenía el robot.')) attempt('Recuperar módulo', () => installModule(store.get('motorBackup', ''), true));
 };
 $('factory').onclick = async () => {
   if (await ask('Se borrará el programa grabado y el robot se reiniciará. La web oficial hace lo mismo para quitar un programa.')) attempt('Quitar programa', async () => {
@@ -294,7 +362,7 @@ bot.addEventListener('sensors', ({ detail: s }) => {
   cells['Volumen'].textContent = `${s.volume} %`;
 });
 bot.addEventListener('log', e => log(e.detail));
-bot.addEventListener('gone', () => { log('Desconectado'); status('Desconectado.'); held = null; motorUsed = false; sensorLogged = false; refresh(); });
+bot.addEventListener('gone', () => { log('Desconectado'); status('Desconectado.'); held = null; motorStop = null; sensorLogged = false; refresh(); });
 
 $('connect').onclick = async () => {
   if (bot.connected) return bot.disconnect();
@@ -313,11 +381,11 @@ $('stop').onclick = async () => {
   stopped = true; held = null;
   try {
     try { await bot.stop(); }
-    finally { if (motorUsed) await bot.run('lego_motor.run(0)', 147, 3000); }
+    finally { if (motorStop) await motorOff(motorStop, 3000); }
     status('Parado.');
   } catch (e) { log(`FALLO al parar: ${e.message}`); status(e.message); }
 };
-$('form').onsubmit = e => { e.preventDefault(); if ($('code').value.includes('lego_motor')) motorUsed = true; attempt('Orden', async () => `Respuesta: ${await bot.run($('code').value.trim(), 255, 30000)}`); };
+$('form').onsubmit = e => { e.preventDefault(); if ($('code').value.includes('lego_motor')) motorStop = MODULE_OFF; attempt('Orden', async () => `Respuesta: ${await bot.run($('code').value.trim(), 255, 30000)}`); };
 $('copy').onclick = async () => {
   try { await navigator.clipboard.writeText($('log').textContent); status('Registro copiado.'); }
   catch { getSelection().selectAllChildren($('log')); status('Mantén pulsado el texto para copiarlo.'); }

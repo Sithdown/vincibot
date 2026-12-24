@@ -1,16 +1,19 @@
 // Robot falso para probar la página en el navegador sin Bluetooth: install(await import("./vinci.js"))
 export async function install(lib) {
   const { pack, Unpacker } = lib;
-  const R = { files: { '/main.py': '# programa antiguo ñ\nprint(1)\n' }, sent: [], bad: 0, corrupt: false, noread: false, compileFail: false, greet: 0 };
+  const R = { files: { '/main.py': '# programa antiguo ñ\nprint(1)\n' }, sent: [], bad: 0, corrupt: false, noread: false, compileFail: false, greet: 0, reject: null, ir: [] };
   let cur = null;
   const u = new Unpacker(), rx = new EventTarget(), enc = new TextEncoder();
   rx.startNotifications = async () => {};
   const emit = d => { const p = pack(d); for (let i = 0; i < p.length; i += 20) for (let k = 0; k < 2; k++) { rx.value = new DataView(p.slice(i, i + 20).buffer); rx.dispatchEvent(new Event('characteristicvaluechanged')); } };
   const run = c => {
     let m;
+    if (R.reject?.test(c)) throw 1;
+    if (/get_ir_code/.test(c)) return String(R.ir.shift() ?? 0);
+    if (/get_version/.test(c)) return R.files['/extention/lego_motor.py']?.match(/version = ([\d.]+)/)[1] ?? 'None';
     if (/^compile/.test(c)) { if (R.compileFail && /open/.test(c)) throw 1; return '<code>'; }
     if (R.noread && /open|listdir\('\/'\)/.test(c)) throw 1;
-    if (m = c.match(/^'(.+)' in .*listdir\('\/'\)$/)) return '/' + m[1] in R.files ? 'True' : 'False';
+    if (m = c.match(/^'(.+)' in .*listdir\('(.*)'\)$/)) return m[2].replace(/\/$/, '') + '/' + m[1] in R.files ? 'True' : 'False';
     if (m = c.match(/stat\('(.+)'\)\[6\]/)) return String(enc.encode(R.files[m[1]]).length);
     if (m = c.match(/open\('(.+)','rb'\)\.read\(\)\[(\d+):(\d+)\]/)) return [...enc.encode(R.files[m[1]]).slice(+m[2], +m[3])].map(b => b.toString(16).padStart(2, '0')).join('');
     if (m = c.match(/remove\('(.+)'\)/)) delete R.files[m[1]];

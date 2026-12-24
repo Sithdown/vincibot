@@ -1,6 +1,6 @@
 """Ejecuta cada programa contra un robot falso: triangulo, unos segundos y circulo."""
 import itertools, json, subprocess, sys, types, random
-JS = """import('./docs/programas.js').then(({PROGRAMS,TEMPLATE})=>{const o=[['plantilla',TEMPLATE]];
+JS = """import('./docs/programas.js').then(({PROGRAMS,TEMPLATE,MOTOR_MODULE})=>{const o=[['modulo',MOTOR_MODULE],['plantilla',TEMPLATE]];
 for(const p of PROGRAMS)for(const f of['min','def','max'])o.push([p.id+' '+f,p.code(Object.fromEntries(p.params.map(q=>[q.key,q[f]])))]);console.log(JSON.stringify(o))})"""
 progs = json.loads(subprocess.run(['node', '-e', JS], capture_output=True, check=True).stdout)
 SONGS = {'jingle bells', 'twinkle', 'ode to joy', 'happy birthday to you'}
@@ -19,6 +19,11 @@ def simulate(name, src, limit):
     def turn(d, n, u): assert isinstance(n, int) and u == 'degrees'; calls.append(('turn', n)); clock[0] += 500
     def sing(n, w): assert n in SONGS; clock[0] += 5000; calls.append(('sing', n))
     def lego(s): assert -100 <= s <= 100; ends['lego'] = s; calls.append(('lego', s)); clock[0] += 5
+    held = [0, 0]
+    def ir():
+        # Tecla mantenida un rato, con algun hueco; a veces nombre y a veces numero
+        if clock[0] >= held[1]: held[:] = [rnd.choice([0, 0, 'forward', 'left', 4, 8, 'dance', 'led', 'music', '1', 13, 'mode', 'play']), clock[0] + rnd.randint(200, 1500)]
+        return 0 if rnd.random() < .3 else held[0]
     ns = types.SimpleNamespace
     handlers = []
     class Ev:
@@ -36,6 +41,7 @@ def simulate(name, src, limit):
         audio=ns(effect=rec('effect', ms=3000), play_tone=rec('tone', ms=300), sing=sing),
         action=ns(dance=rec('dance', ms=8000), emotion=rec('emotion', ms=2000)),
         sensor=ns(get_obstacle_avoidance_value=lambda: rnd.uniform(3, 60), is_line_following_sensor_detected=lambda n, v: rnd.random() < .5,
+            get_ir_code=ir,
             is_color_detected=lambda c: rnd.random() < .2, get_brightness=lambda s: rnd.randint(0, 100), loudness=lambda: rnd.randint(0, 100)))
     try:
         exec(compile(src, name, 'exec'), env)
@@ -45,6 +51,23 @@ def simulate(name, src, limit):
         assert env['activo'] is False and (limit < 1000 or len(calls) > 2), f'{name}: no hace nada'
     finally: sys.modules['time'] = old
     return calls, clock[0]
+def check_module(src):
+    assert src.isascii()
+    duty, freq = {}, {}
+    class Pin:
+        OUT = 1
+        def __init__(self, n, mode): self.n = n
+    class PWM:
+        def __init__(self, pin): self.n = pin.n
+        def deinit(self): duty[self.n] = 0
+        def freq(self, f): freq[self.n] = f
+        def duty(self, d): assert isinstance(d, int) and 0 <= d <= 1023; duty[self.n] = d
+    m = types.ModuleType('machine'); m.Pin, m.PWM = Pin, PWM; sys.modules['machine'] = m
+    env = {}; exec(compile(src, 'modulo', 'exec'), env)
+    assert not duty, 'el modulo no debe mover nada al cargarse'
+    for v, want in ((100, (1023, 0)), (-100, (0, 1023)), (50, (511, 0)), (500, (1023, 0)), (0, (0, 0))):
+        env['run'](v); assert (duty[7], duty[11]) == want and freq == {7: 20000, 11: 20000}, v
+check_module(progs.pop(0)[1])
 for name, src in progs:
     for limit in (300, 20000):
         calls, end = simulate(name, src, limit)
