@@ -36,6 +36,7 @@ input[type=range]{display:block;width:100%;min-height:44px;padding:0;background:
 textarea{width:100%;height:46vh;font:14px/1.5 ui-monospace,monospace;background:var(--soft);color:var(--ink);border:0;border-radius:12px;padding:12px;white-space:pre;overflow:auto;tab-size:4}
 input[type=text],select{width:100%;background:var(--soft);color:var(--ink);font:inherit;min-height:48px;border:0;border-radius:12px;padding:10px 14px;margin:0 0 10px}
 .pad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;max-width:360px;margin:0 auto 16px}.pad button{min-height:76px;touch-action:none;user-select:none}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}.chips button{padding:8px 14px;min-height:44px;font-size:15px}.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg)}#legoNote{margin:0 0 14px}article[hidden]{display:none}article p b{color:var(--ink)}
 .hold{touch-action:none;user-select:none}
 progress{width:100%;height:10px;accent-color:#1d0d04;display:block;margin:0 0 10px}progress[hidden]{display:none}
 dialog{border:0;border-radius:16px;padding:20px;max-width:420px;width:calc(100% - 32px);background:var(--bg);color:var(--ink)}dialog::backdrop{background:#0009}
@@ -45,6 +46,8 @@ dialog{border:0;border-radius:16px;padding:20px;max-width:420px;width:calc(100% 
 <main>
 <section id="programas">
 <p class="note">Al grabar un programa se sustituye el que tenga el robot. Luego pulsa el triángulo del robot para empezar y mantén pulsado el círculo para parar.</p><br>
+<div class="chips" id="groups" role="group" aria-label="Tipo de programa"></div>
+<p class="note" id="legoNote" hidden>Todos usan el motor del Creator Kit. El motor no sabe en qué posición está, así que ajusta el tiempo poco a poco, empezando por el más corto. Si se queda forzado contra un tope, bájalo.</p>
 <div id="gallery"></div>
 </section>
 <section id="dibujo" hidden>
@@ -91,9 +94,9 @@ dialog{border:0;border-radius:16px;padding:20px;max-width:420px;width:calc(100% 
 <div id="bar"><button id="stop" disabled>Parar</button></div>
 <dialog id="ask"><p id="askText"></p><div class="row"><button id="yes" class="go">Continuar</button><button id="no">Cancelar</button></div></dialog>
 <script type="module">
-import { VinciBot } from './vinci.js?v=4';
-import { PROGRAMS, TEMPLATE, MARK, MOTOR_MODULE, drawing } from './programas.js?v=4';
-import { plan } from './trazo.js?v=4';
+import { VinciBot } from './vinci.js?v=5';
+import { PROGRAMS, TEMPLATE, MARK, MOTOR_MODULE, GROUPS, drawing } from './programas.js?v=5';
+import { plan } from './trazo.js?v=5';
 const $ = id => document.getElementById(id);
 const bot = new VinciBot(), wait = ms => new Promise(r => setTimeout(r, ms));
 let busy = false, stopped = false, burning = false, motorStop = null, route = null, sensorLogged = false;
@@ -178,12 +181,16 @@ async function burn(source, isRestore) {
 for (const p of PROGRAMS) {
   const saved = store.get('p.' + p.id, {}), val = {};
   const card = document.createElement('article'), h = document.createElement('h2'), t = document.createElement('p');
-  h.textContent = p.name; t.textContent = p.text; card.append(h, t);
+  h.textContent = p.name; t.textContent = p.text; card.append(h, t); card.dataset.group = p.group;
+  if (p.build) {
+    const m = document.createElement('p'), b = document.createElement('b');
+    b.textContent = 'Montaje: '; m.append(b, p.build); card.append(m);
+  }
   for (const q of p.params) {
     const l = document.createElement('label'), o = document.createElement('output'), i = document.createElement('input');
     Object.assign(i, { type: 'range', min: q.min, max: q.max, step: q.step, id: `${p.id}-${q.key}` });
     i.value = saved[q.key] ?? q.def;
-    const show = () => { val[q.key] = Number(i.value); o.textContent = `${i.value} ${q.unit}`; };
+    const show = () => { val[q.key] = Number(i.value); o.textContent = `${i.value.replace('.', ',')} ${q.unit}`; };
     i.oninput = () => { show(); store.set('p.' + p.id, val); };
     show(); l.append(q.label, o, i); card.append(l);
   }
@@ -192,6 +199,17 @@ for (const p of PROGRAMS) {
     make('Editar código', () => { edit(p.name, p.code(val)); show('editor'); }, ''));
   card.append(row); $('gallery').append(card);
 }
+
+function filter(g) {
+  if (!Object.hasOwn(GROUPS, g)) g = '';
+  store.set('group', g); $('legoNote').hidden = g !== 'lego';
+  document.querySelectorAll('#gallery article').forEach(c => { c.hidden = !!g && c.dataset.group !== g; });
+  document.querySelectorAll('#groups button').forEach(b => b.setAttribute('aria-pressed', b.dataset.group === g));
+}
+for (const [g, text] of [['', 'Todos'], ...Object.entries(GROUPS)]) {
+  const b = make(text, () => filter(g), ''); b.dataset.group = g; $('groups').append(b);
+}
+filter(store.get('group', ''));
 
 // ---- Dibujo
 const paper = $('paper'), ink = paper.getContext('2d');
@@ -486,7 +504,11 @@ $('stop').onclick = async () => {
   stopped = true; held = null;
   try {
     try { await bot.stop(); }
-    finally { if (motorStop) await motorOff(motorStop, 3000); }
+    finally {
+      if (motorStop) await motorOff(motorStop, 3000);
+      // Puede estar moviéndolo un programa grabado; si no hay módulo, no hay nada que parar.
+      else for (const c of [IMPORT[0], ...MODULE_OFF]) if (await bot.run(c, 147, 3000, true).catch(() => null) == null) break;
+    }
     status('Parado.');
   } catch (e) { log(`FALLO al parar: ${e.message}`); status(e.message); }
 };

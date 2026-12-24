@@ -19,7 +19,7 @@ def drive(keys):
     env = dict(event=ev, button=ns(is_pressed=lambda b: clock[0] > total + 1000), sensor=ns(get_ir_code=ir),
         motion=ns(start_moving=lambda d, v: calls.append((d, v)), stop_moving=lambda: calls.append('stop')),
         leds=ns(show_all=lambda *a: None), led_matrix=ns(clear=lambda: None),
-        audio=ns(play_tone=lambda *a: calls.append('tono')), action=ns(dance=lambda n: calls.append('baile')))
+        audio=ns(play_tone=lambda *a: calls.append('tono'), play_stop=lambda: None), action=ns(dance=lambda n: calls.append('baile')))
     old = sys.modules['time']; sys.modules['time'] = t
     try: exec(compile(src, 'mando', 'exec'), env); on[0]()
     finally: sys.modules['time'] = old

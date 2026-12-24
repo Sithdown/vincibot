@@ -6,6 +6,6 @@ Página web no oficial para programar y manejar un robot VinciBot por Bluetooth 
 - `docs/trazo.js`: convierte un dibujo hecho con el dedo en giros y avances
 - `docs/programas.js`: programas en MicroPython
 - `docs/vinci.js`: conexión y protocolo
-- `tests/`: pruebas sin robot (`node --test`, `python tests/programas.py` y `python tests/mando.py`)
+- `tests/`: pruebas sin robot (`node --test`, `python tests/programas.py`, `python tests/mando.py` y `python tests/ritmo.py`)
 
 El protocolo Bluetooth procede de [Dronakurl/vincibot](https://github.com/Dronakurl/vincibot) (MIT). VinciBot y MatataStudio son marcas de sus propietarios.
