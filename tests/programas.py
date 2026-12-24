@@ -1,6 +1,6 @@
 """Ejecuta cada programa contra un robot falso: triangulo, unos segundos y circulo."""
 import itertools, json, subprocess, sys, types, random
-JS = """import('./docs/programas.js').then(({PROGRAMS,TEMPLATE,MOTOR_MODULE})=>{const o=[['modulo',MOTOR_MODULE],['plantilla',TEMPLATE]];
+JS = """import('./docs/programas.js').then(({PROGRAMS,TEMPLATE,MOTOR_MODULE,drawing})=>{const o=[['modulo',MOTOR_MODULE],['plantilla',TEMPLATE],['dibujo',drawing([[0,100],[-90,50],[45,3]],40)],['dibujo de un tramo',drawing([[0,100]],40)]];
 for(const p of PROGRAMS)for(const f of['min','def','max'])o.push([p.id+' '+f,p.code(Object.fromEntries(p.params.map(q=>[q.key,q[f]])))]);console.log(JSON.stringify(o))})"""
 progs = json.loads(subprocess.run(['node', '-e', JS], capture_output=True, check=True).stdout)
 SONGS = {'jingle bells', 'twinkle', 'ode to joy', 'happy birthday to you'}
@@ -17,6 +17,7 @@ def simulate(name, src, limit):
     def start(d, s): assert d in ('forward', 'backward', 'left', 'right') and 0 <= s <= 100; ends['move'] = s; clock[0] += 5; calls.append(('start', d, s))
     def stop(): ends.update(move=0, wheelL=0, wheelR=0)
     def turn(d, n, u): assert isinstance(n, int) and u == 'degrees'; calls.append(('turn', n)); clock[0] += 500
+    def raw(n, v, w): assert type(n) is int and n and 0 < v <= 100 and w is True; calls.append(('raw', n)); clock[0] += 400
     def sing(n, w): assert n in SONGS; clock[0] += 5000; calls.append(('sing', n))
     def lego(s): assert -100 <= s <= 100; ends['lego'] = s; calls.append(('lego', s)); clock[0] += 5
     held = [0, 0]
@@ -35,7 +36,8 @@ def simulate(name, src, limit):
     old = sys.modules['time']; sys.modules.update({'time': t, 'extention': ext, 'extention.lego_motor': lm})
     env = dict(event=Ev(),
         button=ns(is_pressed=lambda b: b == 'circular' and clock[0] > limit),
-        motion=ns(start_moving=start, stop_moving=stop, move_position=rec('move', ms=500), move_angle=turn, motor_pwm=wheel),
+        motion=ns(start_moving=start, stop_moving=stop, move_position=rec('move', ms=500), move_angle=turn, motor_pwm=wheel,
+            move_raw_angle=raw, move_raw_position=raw),
         leds=ns(show_all=lambda r, g, b: [0 <= x <= 255 or 1 / 0 for x in (r, g, b)] and calls.append(('leds', r, g, b))),
         led_matrix=ns(write=rec('write', ms=2000), clear=rec('clear')),
         audio=ns(effect=rec('effect', ms=3000), play_tone=rec('tone', ms=300), sing=sing),

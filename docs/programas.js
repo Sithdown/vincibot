@@ -311,6 +311,23 @@ def run(speed):
     pwm2 = _pin(11, max(-speed, 0))
 `;
 
+// moves: [giro en grados (positivo = izquierda), avance en mm]
+export const drawing = (moves, v) => wrap('Dibujo', `
+pasos = (
+${moves.map(m => `    (${m[0]}, ${m[1]}),`).join('\n')}
+)
+
+def programa():
+    for giro, avance in pasos:
+        if not seguir():
+            return
+        if giro:
+            motion.move_raw_angle(giro, ${v}, True)
+        if not seguir():
+            return
+        motion.move_raw_position(avance, ${v}, True)
+`);
+
 export const TEMPLATE = wrap('Mi programa', `
 def programa():
     leds.show_all(0, 0, 255)

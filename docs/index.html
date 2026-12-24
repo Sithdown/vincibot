@@ -25,7 +25,8 @@ pre{background:var(--soft);border-radius:12px;padding:12px;height:220px;overflow
 #bar{position:fixed;inset:auto 0 0;padding:12px 16px;background:var(--bg);border-top:1px solid var(--soft)}
 #stop{display:block;width:100%;max-width:688px;margin:auto;background:#c81e1e;color:#fff}
 nav{display:flex;gap:4px;max-width:720px;margin:16px auto 0;padding:0 16px}
-nav button{flex:1;padding:10px 4px;font-size:15px}nav button[aria-selected=true]{background:var(--ink);color:var(--bg)}
+nav button{flex:1 1 auto;padding:10px 2px;font-size:14px}
+#paper{display:block;width:100%;max-width:460px;aspect-ratio:1;margin:0 auto 10px;background:#fff;border:2px solid var(--soft);border-radius:12px;touch-action:none;cursor:crosshair}nav button[aria-selected=true]{background:var(--ink);color:var(--bg)}
 section[hidden]{display:none}
 article{background:var(--soft);border-radius:16px;padding:16px;margin:0 0 12px}article h2{margin:0 0 4px}article p{margin:0 0 10px;color:var(--mute)}
 article button{background:var(--bg)}.go{background:var(--hot)!important;color:#1d0d04}
@@ -40,11 +41,22 @@ progress{width:100%;height:10px;accent-color:#1d0d04;display:block;margin:0 0 10
 dialog{border:0;border-radius:16px;padding:20px;max-width:420px;width:calc(100% - 32px);background:var(--bg);color:var(--ink)}dialog::backdrop{background:#0009}
 </style></head><body>
 <header><div><h1>VinciBot</h1><p id="status" role="status">Enciende el robot, cierra la app oficial y conecta.</p><progress id="prog" max="1" value="0" hidden></progress><button id="connect">Conectar</button></div></header>
-<nav role="tablist"><button role="tab" data-tab="programas">Programas</button><button role="tab" data-tab="mando">Mando</button><button role="tab" data-tab="editor">Editor</button><button role="tab" data-tab="robot">Robot</button></nav>
+<nav role="tablist"><button role="tab" data-tab="programas">Programas</button><button role="tab" data-tab="dibujo">Dibujo</button><button role="tab" data-tab="mando">Mando</button><button role="tab" data-tab="editor">Editor</button><button role="tab" data-tab="robot">Robot</button></nav>
 <main>
 <section id="programas">
 <p class="note">Al grabar un programa se sustituye el que tenga el robot. Luego pulsa el triángulo del robot para empezar y mantén pulsado el círculo para parar.</p><br>
 <div id="gallery"></div>
+</section>
+<section id="dibujo" hidden>
+<p class="note">Dibuja con el dedo, sin levantarlo. Si empiezas otra vez, se borra lo anterior.</p><br>
+<canvas id="paper" width="920" height="920" aria-label="Zona para dibujar con el dedo"></canvas>
+<p id="drawInfo" class="note" style="margin:0 0 12px"></p>
+<label>Tamaño en el papel (lado mayor) <output id="sizeOut"></output><input type="range" id="size" min="5" max="60" step="1"></label>
+<label>Detalle <output id="detailOut"></output><input type="range" id="detail" min="1" max="5" step="1"></label>
+<label>Velocidad <output id="penOut"></output><input type="range" id="pen" min="10" max="80" step="5"></label>
+<label>Corrección de giro <output id="turnOut"></output><input type="range" id="turn" min="-10" max="10" step="0.5"></label>
+<div class="row"><button id="drawNow" class="go need">Dibujar ahora</button><button id="drawBurn" class="need">Grabar en el robot</button><button id="drawEdit">Ver código</button><button id="drawClear">Borrar</button></div>
+<p class="note">Pon el robot sobre el punto naranja, mirando hacia donde señala la flecha (arriba del dibujo), y baja el rotulador. Si las figuras cerradas no se cierran porque gira de menos, sube la corrección de giro; si gira de más, bájala.</p>
 </section>
 <section id="mando" hidden>
 <p class="note">Mantén pulsado para mover y suelta para parar.</p><br>
@@ -79,11 +91,12 @@ dialog{border:0;border-radius:16px;padding:20px;max-width:420px;width:calc(100% 
 <div id="bar"><button id="stop" disabled>Parar</button></div>
 <dialog id="ask"><p id="askText"></p><div class="row"><button id="yes" class="go">Continuar</button><button id="no">Cancelar</button></div></dialog>
 <script type="module">
-import { VinciBot } from './vinci.js?v=3';
-import { PROGRAMS, TEMPLATE, MARK, MOTOR_MODULE } from './programas.js?v=3';
+import { VinciBot } from './vinci.js?v=4';
+import { PROGRAMS, TEMPLATE, MARK, MOTOR_MODULE, drawing } from './programas.js?v=4';
+import { plan } from './trazo.js?v=4';
 const $ = id => document.getElementById(id);
 const bot = new VinciBot(), wait = ms => new Promise(r => setTimeout(r, ms));
-let busy = false, stopped = false, burning = false, motorStop = null, sensorLogged = false;
+let busy = false, stopped = false, burning = false, motorStop = null, route = null, sensorLogged = false;
 
 const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem('vinci.' + k)) ?? d; } catch { return d; } },
@@ -110,6 +123,8 @@ $('ask').oncancel = e => { e.preventDefault(); answer(false); }; // botón Atrá
 function refresh() {
   document.querySelectorAll('.need').forEach(b => { b.disabled = busy || !bot.connected; });
   if (store.get('backup', null) == null) $('restore').disabled = true;
+  for (const b of ['drawNow', 'drawBurn']) $(b).disabled ||= !route;
+  $('drawEdit').disabled = $('drawClear').disabled = busy || !route;
   if (store.get('motorBackup', null) == null) $('oldModule').disabled = true;
   $('stop').disabled = !bot.connected || burning;
   $('connect').disabled = burning;
@@ -177,6 +192,84 @@ for (const p of PROGRAMS) {
     make('Editar código', () => { edit(p.name, p.code(val)); show('editor'); }, ''));
   card.append(row); $('gallery').append(card);
 }
+
+// ---- Dibujo
+const paper = $('paper'), ink = paper.getContext('2d');
+let stroke = store.get('stroke', []), drawing_ = null, done = 0;
+const DETAIL = [6, 4, 2.5, 1.5, 0.8]; // tolerancia en mm
+const DRAW = { size: 15, detail: 4, pen: 40, turn: 0, ...store.get('draw', {}) };
+function paint() {
+  ink.clearRect(0, 0, 920, 920);
+  ink.lineJoin = ink.lineCap = 'round';
+  const line = (pts, color, width) => {
+    if (pts.length < 2) return;
+    ink.beginPath(); pts.forEach(p => ink.lineTo(...p)); ink.strokeStyle = color; ink.lineWidth = width; ink.stroke();
+  };
+  line(stroke, '#c9ccd4', 14);
+  if (route) { line(route.route, '#17191f', 5); line(route.route.slice(0, done + 1), '#ff6b2c', 9); }
+  if (stroke.length) {
+    const [x, y] = stroke[0];
+    ink.fillStyle = ink.strokeStyle = '#ff6b2c'; ink.lineWidth = 6;
+    ink.beginPath(); ink.arc(x, y, 13, 0, 7); ink.fill();
+    ink.beginPath(); ink.moveTo(x, y); ink.lineTo(x, y - 60); ink.moveTo(x - 16, y - 42); ink.lineTo(x, y - 62); ink.lineTo(x + 16, y - 42); ink.stroke();
+  } else {
+    ink.fillStyle = '#5c5f68'; ink.font = '600 40px system-ui'; ink.textAlign = 'center'; ink.fillText('Dibuja aquí', 460, 470);
+  }
+}
+function replan() {
+  for (const k of ['size', 'detail', 'pen', 'turn']) DRAW[k] = Number($(k).value);
+  store.set('draw', DRAW);
+  $('sizeOut').textContent = `${DRAW.size} cm`; $('detailOut').textContent = DRAW.detail;
+  $('penOut').textContent = `${DRAW.pen} %`; $('turnOut').textContent = `${DRAW.turn > 0 ? '+' : ''}${DRAW.turn} %`;
+  done = 0;
+  route = drawing_ ? null : plan(stroke, { size: DRAW.size * 10, tolerance: DETAIL[DRAW.detail - 1], turnFactor: 1 + DRAW.turn / 100 });
+  const cm = v => (v / 10).toLocaleString('es-ES', { maximumFractionDigits: 1 });
+  $('drawInfo').textContent = route ? `Ocupa ${cm(route.width)} × ${cm(route.height)} cm. Línea de ${cm(route.length)} cm en ${route.moves.length} tramos.` : 'Todavía no hay ningún dibujo.';
+  paint(); refresh();
+}
+for (const k of ['size', 'detail', 'pen', 'turn']) { $(k).value = DRAW[k]; $(k).oninput = () => { if (!busy) replan(); else $(k).value = DRAW[k]; }; }
+const spot = e => { const r = paper.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top].map(v => Math.round(Math.max(0, Math.min(1, v / r.width)) * 9200) / 10); };
+paper.onpointerdown = e => {
+  if (busy || drawing_ != null) return;
+  e.preventDefault(); paper.setPointerCapture(e.pointerId);
+  drawing_ = e.pointerId; stroke = [spot(e)]; replan();
+};
+paper.onpointermove = e => {
+  if (e.pointerId !== drawing_) return;
+  const all = e.getCoalescedEvents?.() ?? [];
+  for (const p of all.length ? all : [e]) {
+    const q = spot(p), last = stroke.at(-1);
+    if (Math.hypot(q[0] - last[0], q[1] - last[1]) >= 4) stroke.push(q);
+  }
+  paint();
+};
+paper.onpointerup = paper.onpointercancel = paper.onlostpointercapture = e => {
+  if (e.pointerId !== drawing_) return;
+  drawing_ = null; store.set('stroke', stroke); replan();
+};
+$('drawClear').onclick = () => { if (busy) return; stroke = []; store.set('stroke', stroke); replan(); };
+$('drawEdit').onclick = () => { edit('Dibujo', drawing(route.moves, DRAW.pen)); show('editor'); };
+$('drawBurn').onclick = () => attempt('Dibujo', () => burn(drawing(route.moves, DRAW.pen)));
+$('drawNow').onclick = () => attempt('Dibujar', async () => {
+  const { moves } = route, v = DRAW.pen;
+  log(`--- Dibujo de ${moves.length} tramos, ${DRAW.size} cm, velocidad ${v}, giro ${DRAW.turn} %`);
+  done = 0; paint();
+  try {
+    const step = (...a) => { if (stopped) throw new Error('Detenido'); return bot.run(...a); };
+    for (const [turn, mm] of moves) {
+      status(`Dibujando… tramo ${done + 1} de ${moves.length}`); progress(done / moves.length);
+      if (turn) await step(`motion.move_raw_angle(${turn}, ${v}, True)`, 1, 30000, done > 2);
+      await step(`motion.move_raw_position(${mm}, ${v}, True)`, 0, 60000, done > 2);
+      done++; paint();
+    }
+    if (stopped) throw new Error('Detenido');
+  } catch (e) {
+    if (stopped) return `Parado en el tramo ${done + 1} de ${moves.length}.`;
+    throw e;
+  }
+  log('Dibujo terminado');
+  return 'Dibujo terminado. Levanta el rotulador.';
+});
 
 // ---- Mando
 const speedNow = () => Number($('speed').value);
@@ -312,22 +405,34 @@ async function installModule(source, isRestore) {
   return isRestore ? 'Módulo anterior recuperado. Apaga y enciende el robot.' : 'Módulo instalado. Pulsa «Probar motor del kit».';
 }
 async function irCheck() {
-  const seen = new Set();
+  const seen = new Set(), keys = new Set();
+  // Las lecturas en bruto dicen si llega señal aunque el robot no reconozca la tecla.
+  let reads = ['get_ir_code', 'get_raw_ir_code', 'get_raw_ir_string'];
   log('--- Prueba del mando infrarrojo');
   for (const end = Date.now() + 15000; Date.now() < end && !stopped && bot.connected;) {
-    const r = await bot.run('sensor.get_ir_code()', 255, 5000, true);
-    if (!['', '0', 'None', 'False'].includes(r) && !seen.has(r)) { seen.add(r); log(`Tecla del mando: ${r}`); }
-    status(`Apunta al robot y pulsa varias teclas del mando… ${[...seen].join(', ')}`);
+    for (const f of [...reads]) {
+      let r;
+      try { r = await bot.run(`sensor.${f}()`, 255, 3000, true); }
+      catch (e) {
+        if (f === 'get_ir_code' || stopped || !bot.connected) throw e;
+        reads = reads.filter(x => x !== f); continue;
+      }
+      if (['', '0', 'None', 'False'].includes(r) || seen.size > 40 || seen.has(f + r)) continue;
+      seen.add(f + r); log(`${f}: ${r}`);
+      if (f === 'get_ir_code') keys.add(r);
+    }
+    status(`Apunta al robot y mantén pulsadas varias teclas del mando… ${[...keys].join(', ')}`);
     await wait(50);
   }
   if (stopped) return 'Parado.';
   if (!seen.size) log('Ninguna tecla recibida');
-  return seen.size ? `El mando funciona. Teclas recibidas: ${[...seen].join(', ')}.` : 'No ha llegado ninguna tecla. Comprueba la pila y que sea el mando oficial.';
+  if (seen.size && !keys.size) return 'Llega alguna señal, pero el robot no reconoce las teclas. Copia el registro y envíaselo a Claude.';
+  return keys.size ? `El mando funciona. Teclas recibidas: ${[...keys].join(', ')}.` : 'No ha llegado ninguna tecla. Comprueba la pila y que sea el mando oficial.';
 }
 for (const [name, fn] of [
   ['Probar motor del kit', motorCheck],
   ['Probar mando infrarrojo', irCheck],
-  ['Luces', async () => { for (const c of ['255, 0, 0', '0, 255, 0', '0, 0, 255', '0, 0, 0']) { await bot.run(`leds.show_all(${c})`, 26); await wait(500); } }],
+  ['Luces', async () => { for (const c of ['255, 0, 0', '0, 255, 0', '0, 0, 255', '0, 0, 0']) { if (stopped) return; await bot.run(`leds.show_all(${c})`, 26); await wait(500); } }],
   ['Pantalla', async () => { await bot.run("led_matrix.write('Hola')", 17, 40000); }],
   ['Avanzar 5 cm', async () => { await bot.run('motion.move_position("forward", 5, "cm")', 0, 30000); }],
   ['Girar 90°', async () => { await bot.run('motion.move_angle("right", 90, "degrees")', 1, 30000); }],
@@ -393,7 +498,7 @@ $('copy').onclick = async () => {
 
 // ---- Pestañas
 function show(id) {
-  if (!['programas', 'mando', 'editor', 'robot'].includes(id)) id = 'programas';
+  if (!['programas', 'dibujo', 'mando', 'editor', 'robot'].includes(id)) id = 'programas';
   held?.release();
   document.querySelectorAll('main > section').forEach(x => { x.hidden = x.id !== id; });
   document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === id));
@@ -401,5 +506,5 @@ function show(id) {
 }
 document.querySelectorAll('nav button').forEach(b => { b.onclick = () => show(b.dataset.tab); });
 show(location.hash.slice(1));
-log(navigator.userAgent); refresh();
+log(navigator.userAgent); replan();
 </script></body></html>
