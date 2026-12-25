@@ -72,7 +72,7 @@ dialog{border:0;border-radius:16px;padding:20px;max-width:420px;width:calc(100% 
 <label id="detailBox">Detalle <output id="detailOut"></output><input type="range" id="detail" min="1" max="5" step="1"></label>
 <label>Velocidad <output id="penOut"></output><input type="range" id="pen" min="10" max="80" step="5"></label>
 <label>Corrección de giro <output id="turnOut"></output><input type="range" id="turn" min="-10" max="10" step="0.5"></label>
-<div class="row"><button id="drawNow" class="go need">Dibujar ahora</button><button id="drawBurn" class="need">Grabar en el robot</button><button id="drawEdit">Ver código</button><button id="drawClear">Borrar</button></div>
+<div class="row"><button id="drawNow" class="go need">Dibujar ahora</button><button id="drawBurn" class="need">Grabar en el robot</button><button id="calibrate" class="need">Calibrar tiempo</button><button id="drawEdit">Ver código</button><button id="drawClear">Borrar</button></div>
 <p class="note">Pon el robot sobre el punto naranja, mirando hacia donde señala la flecha (arriba del dibujo), y baja el rotulador. Si las figuras cerradas no se cierran porque gira de menos, sube la corrección de giro; si gira de más, bájala.</p>
 <p class="note photo" hidden>Las ruedas pisan lo ya dibujado: usa un rotulador que seque rápido. Empieza por una silueta sencilla, porque los pequeños errores de cada giro se van sumando.</p>
 </section>
@@ -109,10 +109,11 @@ dialog{border:0;border-radius:16px;padding:20px;max-width:420px;width:calc(100% 
 <div id="bar"><button id="stop" disabled>Parar</button></div>
 <dialog id="ask"><p id="askText"></p><div class="row"><button id="yes" class="go">Continuar</button><button id="no">Cancelar</button></div></dialog>
 <script type="module">
-import { VinciBot } from './vinci.js?v=6';
-import { PROGRAMS, TEMPLATE, MARK, MOTOR_MODULE, GROUPS, drawing } from './programas.js?v=6';
-import { plan, bounds } from './trazo.js?v=6';
-import { posterize, trace } from './imagen.js?v=6';
+import { VinciBot } from './vinci.js?v=7';
+import { PROGRAMS, TEMPLATE, MARK, MOTOR_MODULE, GROUPS, FANFARE, drawing } from './programas.js?v=7';
+import { plan, bounds } from './trazo.js?v=7';
+import { CALIBRATION, learn, estimate, duration } from './tiempo.js?v=7';
+import { posterize, trace } from './imagen.js?v=7';
 const $ = id => document.getElementById(id);
 const bot = new VinciBot(), wait = ms => new Promise(r => setTimeout(r, ms));
 let busy = false, stopped = false, burning = false, motorStop = null, route = null, sensorLogged = false;
@@ -293,7 +294,9 @@ function info() {
   let t = 'Todavía no hay ningún dibujo.';
   if (route) {
     t = `Ocupa ${cm(route.width)} × ${cm(route.height)} cm. Línea de ${cm(route.length)} cm en ${route.moves.length} tramos.`;
-    if (route.moves.length > 1000) t += ' Son muchos: tardará bastante y los errores se sumarán. Para reducirlos, prueba con Contorno, menos tamaño o más separación.';
+    const s = estimate(store.get('pace', {}), route.moves, DRAW.pen);
+    t += s ? ` Tardará unos ${duration(s)}.` : ' Pulsa «Calibrar tiempo» para saber cuánto tardará.';
+    if (route.moves.length > 1000) t += ' Son muchos tramos y los errores se sumarán. Para reducirlos, prueba con Contorno, menos tamaño o más separación.';
   } else if (DRAW.mode === 'imagen' && picture) t = 'Con estos ajustes no queda nada que dibujar. Prueba a mover el punto medio.';
   $('drawInfo').textContent = t;
 }
@@ -372,32 +375,74 @@ paper.onpointerup = paper.onpointercancel = paper.onlostpointercapture = e => {
 $('drawClear').onclick = () => { if (busy) return; stroke = []; store.set('stroke', stroke); replan(); };
 $('drawEdit').onclick = () => { edit('Dibujo', drawing(route.moves, DRAW.pen)); show('editor'); };
 $('drawBurn').onclick = () => attempt('Dibujo', () => burn(drawing(route.moves, DRAW.pen)));
-$('drawNow').onclick = () => attempt('Dibujar', async () => {
-  const { moves } = route, v = DRAW.pen;
-  log(`--- Dibujo de ${moves.length} tramos, ${DRAW.size} cm, velocidad ${v}, giro ${DRAW.turn} %`);
-  done = 0; paint();
+// Recorre los tramos y, de paso, aprende cuánto tarda cada uno.
+async function follow(moves, v, name, onStep) {
+  let pace = store.get('pace', {});
   // Si la pantalla se apaga, el móvil deja de mandar órdenes y el dibujo se queda a medias.
-  let awake = null;
+  let awake = null, n = 0;
   const stayAwake = async () => { if (!document.hidden) awake = await navigator.wakeLock?.request('screen').catch(() => null); };
   await stayAwake(); document.addEventListener('visibilitychange', stayAwake);
-  const began = Date.now();
+  const total = estimate(pace, moves, v), began = performance.now(), spent = () => (performance.now() - began) / 1000;
+  const step = async (kind, amount, code, seq, timeout) => {
+    if (stopped) throw new Error('Detenido');
+    const t = performance.now();
+    await bot.run(code, seq, timeout, n > 2);
+    // Con la página en segundo plano el móvil va a tirones y la medida no vale.
+    if (!document.hidden) pace = learn(pace, v, kind, amount, (performance.now() - t) / 1000);
+  };
   try {
-    const step = (...a) => { if (stopped) throw new Error('Detenido'); return bot.run(...a); };
     for (const [turn, mm] of moves) {
-      const min = Math.ceil((Date.now() - began) / done * (moves.length - done) / 60000);
-      status(`Dibujando… tramo ${done + 1} de ${moves.length}${done > 9 ? `. Quedan unos ${min} min` : ''}`); progress(done / moves.length);
-      if (turn) await step(`motion.move_raw_angle(${turn}, ${v}, True)`, 1, 30000, done > 2);
-      await step(`motion.move_raw_position(${mm}, ${v}, True)`, 0, 60000, done > 2);
-      done++; paint();
+      let left = total && estimate(pace, moves.slice(n), v);
+      if (!left && n > 9) left = spent() / n * (moves.length - n);
+      status(`${name}… tramo ${n + 1} de ${moves.length}${left ? `. Quedan unos ${duration(left)}` : ''}`); progress(n / moves.length);
+      if (turn) await step('turn', turn, `motion.move_raw_angle(${turn}, ${v}, True)`, 1, 30000);
+      await step('go', mm, `motion.move_raw_position(${mm}, ${v}, True)`, 0, 60000);
+      onStep(++n);
     }
     if (stopped) throw new Error('Detenido');
   } catch (e) {
-    if (stopped) return `Parado en el tramo ${done + 1} de ${moves.length}.`;
+    if (stopped) return { message: `Parado en el tramo ${n + 1} de ${moves.length}.` };
     throw e;
-  } finally { document.removeEventListener('visibilitychange', stayAwake); awake?.release().catch(() => {}); }
-  log('Dibujo terminado');
-  return 'Dibujo terminado. Levanta el rotulador.';
+  } finally {
+    document.removeEventListener('visibilitychange', stayAwake); awake?.release().catch(() => {});
+    store.set('pace', pace); info();
+  }
+  const took = Math.round(spent());
+  log(`${name}: terminado en ${took} s${total ? ` (calculado: ${Math.round(total)} s)` : ''}. Medidas a ${v} %: ${JSON.stringify(pace[v])}`);
+  return { took };
+}
+async function celebrate() {
+  try {
+    for (const [note, beats, ...rgb] of FANFARE) {
+      if (stopped) return;
+      await bot.run(`leds.show_all(${rgb.join(', ')})`, 26, 5000, true);
+      if (stopped) return;
+      await bot.run(`audio.play_tone(${note}, ${beats})`, 31, 10000, true);
+    }
+  } catch (e) { if (!stopped) log(`Sin celebración: ${e.message}`); }
+  finally { if (bot.connected && !stopped) await bot.run('leds.show_all(0, 0, 0)', 26, 5000, true).catch(() => {}); }
+}
+$('drawNow').onclick = () => attempt('Dibujar', async () => {
+  const { moves } = route;
+  log(`--- Dibujo de ${moves.length} tramos, ${DRAW.size} cm, velocidad ${DRAW.pen}, giro ${DRAW.turn} %`);
+  done = 0; paint();
+  const { message, took } = await follow(moves, DRAW.pen, 'Dibujando', n => { done = n; paint(); });
+  if (message) return message;
+  status('¡Dibujo terminado!'); progress(null);
+  await celebrate();
+  return `Dibujo terminado en ${duration(took)}. Levanta el rotulador.`;
 });
+$('calibrate').onclick = async () => {
+  if (!await ask('El robot dibujará tres cuadrados y un zigzag para medir cuánto tarda. Ponlo en un papel, con unos 25 cm libres alrededor, y baja el rotulador.', 'Empezar')) return;
+  attempt('Calibrar', async () => {
+    const v = DRAW.pen, moves = CALIBRATION.map(([t, mm]) => [Math.round(t * (1 + DRAW.turn / 100)), mm]);
+    log(`--- Calibración, velocidad ${v}, giro ${DRAW.turn} %`);
+    const { message, took } = await follow(moves, v, 'Calibrando', () => {});
+    if (message) return message;
+    await celebrate();
+    return `Calibrado en ${duration(took)}. Los tres cuadrados deben compartir esquina y quedar rectos; si no, ajusta la corrección de giro.`;
+  });
+};
 
 // ---- Mando
 const speedNow = () => Number($('speed').value);

@@ -1,5 +1,5 @@
 // Convierte una imagen en un solo trazo continuo, para dibujarla sin levantar el rotulador.
-import { simplify } from './trazo.js?v=6';
+import { simplify } from './trazo.js?v=7';
 
 function blur(src, w, h, r) {
   if (r < 1) return src;

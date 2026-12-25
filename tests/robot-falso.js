@@ -1,7 +1,7 @@
 // Robot falso para probar la página en el navegador sin Bluetooth: install(await import("./vinci.js"))
 export async function install(lib) {
   const { pack, Unpacker } = lib;
-  const R = { files: { '/main.py': '# programa antiguo ñ\nprint(1)\n' }, sent: [], bad: 0, corrupt: false, noread: false, compileFail: false, greet: 0, reject: null, ir: [] };
+  const R = { files: { '/main.py': '# programa antiguo ñ\nprint(1)\n' }, sent: [], bad: 0, corrupt: false, noread: false, compileFail: false, greet: 0, reject: null, delay: () => 2, ir: [] };
   let cur = null;
   const u = new Unpacker(), rx = new EventTarget(), enc = new TextEncoder();
   rx.startNotifications = async () => {};
@@ -37,7 +37,7 @@ export async function install(lib) {
       } else if (d[0] === 0x70) {
         const code = String.fromCharCode(...d.slice(3)); R.sent.push(code);
         let r, s = 0; try { r = run(code); } catch { r = 'exec error'; s = 255; }
-        setTimeout(() => emit([0x70, 0, d[2], s, ...enc.encode(r)]), 2);
+        setTimeout(() => emit([0x70, 0, d[2], s, ...enc.encode(r)]), R.delay(code));
       }
     }
   } };

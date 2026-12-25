@@ -953,6 +953,8 @@ ${moves.map(m => `    (${m[0]}, ${m[1]}),`).join('\n')}
 
 def tramos():
     return pasos`;
+// Al acabar solo hay luces y sonido: si se moviera, el rotulador estropearía el dibujo.
+export const FANFARE = [[67, 0.25, 255, 0, 0], [67, 0.25, 255, 140, 0], [67, 0.25, 0, 200, 0], [72, 0.5, 0, 120, 255], [67, 0.25, 140, 0, 255], [72, 1, 255, 255, 255]];
 export const drawing = (moves, v) => wrap('Dibujo', `
 ${moves.length > 200 ? packed(moves) : listed(moves)}
 
@@ -965,6 +967,12 @@ def programa():
         if not seguir():
             return
         motion.move_raw_position(avance, ${v}, True)
+    # Celebracion sin moverse, para no estropear el dibujo
+    for nota, tiempos, r, g, b in (${FANFARE.map(n => `(${n.join(', ')})`).join(', ')}):
+        if not seguir():
+            return
+        leds.show_all(r, g, b)
+        audio.play_tone(nota, tiempos)
 `);
 
 export const TEMPLATE = wrap('Mi programa', `
