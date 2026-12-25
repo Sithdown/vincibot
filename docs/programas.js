@@ -934,13 +934,30 @@ def run(speed):
 `;
 
 // moves: [giro en grados (positivo = izquierda), avance en mm]
-export const drawing = (moves, v) => wrap('Dibujo', `
-pasos = (
+// Los dibujos largos van en texto, 4 letras por tramo, para no llenar la memoria del robot.
+const pair = n => String.fromCharCode(48 + Math.floor(n / 40), 48 + n % 40);
+const packed = moves => `datos = (
+${(moves.map(m => pair(m[0] + 400) + pair(m[1])).join('').match(/.{1,80}/g) ?? []).map(t => `    '${t}',`).join('\n')}
+)
+
+def numero(t, i):
+    return (ord(t[i]) - 48) * 40 + ord(t[i + 1]) - 48
+
+def tramos():
+    for t in datos:
+        for i in range(0, len(t), 4):
+            yield numero(t, i) - 400, numero(t, i + 2)`;
+const listed = moves => `pasos = (
 ${moves.map(m => `    (${m[0]}, ${m[1]}),`).join('\n')}
 )
 
+def tramos():
+    return pasos`;
+export const drawing = (moves, v) => wrap('Dibujo', `
+${moves.length > 200 ? packed(moves) : listed(moves)}
+
 def programa():
-    for giro, avance in pasos:
+    for giro, avance in tramos():
         if not seguir():
             return
         if giro:

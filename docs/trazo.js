@@ -24,26 +24,26 @@ export function simplify(pts, tolerance) {
 }
 
 export function bounds(pts) {
-  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-  const x = Math.min(...xs), y = Math.min(...ys);
-  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+  let x = Infinity, y = Infinity, r = -Infinity, b = -Infinity;
+  for (const p of pts) { x = Math.min(x, p[0]); r = Math.max(r, p[0]); y = Math.min(y, p[1]); b = Math.max(b, p[1]); }
+  return { x, y, w: r - x, h: b - y };
 }
 
-const MAX_MOVES = 200;
+export const MAX_MOVES = 200;
 // size: lado mayor en mm. tolerance: detalle en mm. turnFactor: corrección de los giros.
 // El robot empieza mirando hacia arriba. Giro positivo = izquierda.
-export function plan(points, { size, tolerance = 1.5, turnFactor = 1 }) {
+export function plan(points, { size, tolerance = 1.5, turnFactor = 1, maxMoves = MAX_MOVES, minMove = 3 }) {
   const box = bounds(points), side = Math.max(box.w, box.h);
   if (!(side > 0)) return null;
   const k = size / side, mm = points.map(([x, y]) => [(x - box.x) * k, (y - box.y) * k]);
   let path;
-  do { path = simplify(mm, tolerance); tolerance *= 1.3; } while (path.length > MAX_MOVES + 1);
+  do { path = simplify(mm, tolerance); tolerance *= 1.3; } while (path.length > maxMoves + 1);
   let [x, y] = path[0], heading = 90, owed = 0;
   const moves = [], route = [[x, y]];
   path.slice(1).forEach((target, i, all) => {
     // Se apunta desde donde acaba de verdad, para que los redondeos no se acumulen.
     const mmLeft = Math.round(dist([x, y], target));
-    if (mmLeft < 3 && (i < all.length - 1 || mmLeft < 1)) return;
+    if (mmLeft < minMove && (i < all.length - 1 || mmLeft < 1)) return;
     const want = Math.atan2(y - target[1], target[0] - x) * 180 / Math.PI;
     const turn = Math.round(((want - heading) % 360 + 540) % 360 - 180);
     heading += turn;

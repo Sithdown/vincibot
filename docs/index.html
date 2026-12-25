@@ -37,6 +37,8 @@ textarea{width:100%;height:46vh;font:14px/1.5 ui-monospace,monospace;background:
 input[type=text],select{width:100%;background:var(--soft);color:var(--ink);font:inherit;min-height:48px;border:0;border-radius:12px;padding:10px 14px;margin:0 0 10px}
 .pad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;max-width:360px;margin:0 auto 16px}.pad button{min-height:76px;touch-action:none;user-select:none}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}.chips button{padding:8px 14px;min-height:44px;font-size:15px}.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg)}#legoNote{margin:0 0 14px}article[hidden]{display:none}article p b{color:var(--ink)}
+#paper.still{touch-action:auto;cursor:default}[hidden]{display:none!important}input[type=checkbox]{flex:none;width:24px;height:24px;min-height:0;margin:0 10px 0 0;accent-color:var(--hot);vertical-align:middle}
+#modes{margin-top:16px}
 .hold{touch-action:none;user-select:none}
 progress{width:100%;height:10px;accent-color:#1d0d04;display:block;margin:0 0 10px}progress[hidden]{display:none}
 dialog{border:0;border-radius:16px;padding:20px;max-width:420px;width:calc(100% - 32px);background:var(--bg);color:var(--ink)}dialog::backdrop{background:#0009}
@@ -51,15 +53,28 @@ dialog{border:0;border-radius:16px;padding:20px;max-width:420px;width:calc(100% 
 <div id="gallery"></div>
 </section>
 <section id="dibujo" hidden>
-<p class="note">Dibuja con el dedo, sin levantarlo. Si empiezas otra vez, se borra lo anterior.</p><br>
+<div class="chips" id="modes" role="group" aria-label="Qué dibujar"><button data-mode="mano">A mano</button><button data-mode="imagen">Imagen</button></div>
+<p class="note hand" style="margin:0 0 12px">Dibuja con el dedo, sin levantarlo. Si empiezas otra vez, se borra lo anterior.</p>
+<div class="photo" hidden><p class="note" style="margin:0 0 12px">Elige una imagen, ajústala y mira el recorrido. La imagen no sale de este navegador.</p>
+<div class="row" style="margin-bottom:12px"><button id="pick" class="go">Elegir imagen</button></div><input type="file" id="file" accept="image/*" hidden></div>
 <canvas id="paper" width="920" height="920" aria-label="Zona para dibujar con el dedo"></canvas>
 <p id="drawInfo" class="note" style="margin:0 0 12px"></p>
+<div class="photo" hidden>
+<div class="chips" id="styles" role="group" aria-label="Estilo"><button data-style="zigzag">Zigzag</button><button data-style="contorno">Contorno</button><button data-style="relleno">Relleno</button></div>
+<p class="note" id="styleNote" style="margin:0 0 12px"></p>
+<label>Punto medio <output id="midOut"></output><input type="range" id="mid" min="5" max="95" step="1"></label>
+<label>Contraste <output id="contrastOut"></output><input type="range" id="contrast" min="0" max="100" step="5"></label>
+<label id="tonesBox">Tonos <output id="tonesOut"></output><input type="range" id="tones" min="2" max="5" step="1"></label>
+<label id="sepBox">Separación entre líneas <output id="sepOut"></output><input type="range" id="sep" min="2" max="12" step="1"></label>
+<label><input type="checkbox" id="invert">Invertir blanco y negro</label>
+</div>
 <label>Tamaño en el papel (lado mayor) <output id="sizeOut"></output><input type="range" id="size" min="5" max="60" step="1"></label>
-<label>Detalle <output id="detailOut"></output><input type="range" id="detail" min="1" max="5" step="1"></label>
+<label id="detailBox">Detalle <output id="detailOut"></output><input type="range" id="detail" min="1" max="5" step="1"></label>
 <label>Velocidad <output id="penOut"></output><input type="range" id="pen" min="10" max="80" step="5"></label>
 <label>Corrección de giro <output id="turnOut"></output><input type="range" id="turn" min="-10" max="10" step="0.5"></label>
 <div class="row"><button id="drawNow" class="go need">Dibujar ahora</button><button id="drawBurn" class="need">Grabar en el robot</button><button id="drawEdit">Ver código</button><button id="drawClear">Borrar</button></div>
 <p class="note">Pon el robot sobre el punto naranja, mirando hacia donde señala la flecha (arriba del dibujo), y baja el rotulador. Si las figuras cerradas no se cierran porque gira de menos, sube la corrección de giro; si gira de más, bájala.</p>
+<p class="note photo" hidden>Las ruedas pisan lo ya dibujado: usa un rotulador que seque rápido. Empieza por una silueta sencilla, porque los pequeños errores de cada giro se van sumando.</p>
 </section>
 <section id="mando" hidden>
 <p class="note">Mantén pulsado para mover y suelta para parar.</p><br>
@@ -94,9 +109,10 @@ dialog{border:0;border-radius:16px;padding:20px;max-width:420px;width:calc(100% 
 <div id="bar"><button id="stop" disabled>Parar</button></div>
 <dialog id="ask"><p id="askText"></p><div class="row"><button id="yes" class="go">Continuar</button><button id="no">Cancelar</button></div></dialog>
 <script type="module">
-import { VinciBot } from './vinci.js?v=5';
-import { PROGRAMS, TEMPLATE, MARK, MOTOR_MODULE, GROUPS, drawing } from './programas.js?v=5';
-import { plan } from './trazo.js?v=5';
+import { VinciBot } from './vinci.js?v=6';
+import { PROGRAMS, TEMPLATE, MARK, MOTOR_MODULE, GROUPS, drawing } from './programas.js?v=6';
+import { plan, bounds } from './trazo.js?v=6';
+import { posterize, trace } from './imagen.js?v=6';
 const $ = id => document.getElementById(id);
 const bot = new VinciBot(), wait = ms => new Promise(r => setTimeout(r, ms));
 let busy = false, stopped = false, burning = false, motorStop = null, route = null, sensorLogged = false;
@@ -215,7 +231,7 @@ filter(store.get('group', ''));
 const paper = $('paper'), ink = paper.getContext('2d');
 let stroke = store.get('stroke', []), drawing_ = null, done = 0;
 const DETAIL = [6, 4, 2.5, 1.5, 0.8]; // tolerancia en mm
-const DRAW = { size: 15, detail: 4, pen: 40, turn: 0, ...store.get('draw', {}) };
+const DRAW = { size: 15, detail: 4, pen: 40, turn: 0, mode: 'mano', style: 'contorno', mid: 50, contrast: 30, tones: 2, sep: 5, invert: false, ...store.get('draw', {}) };
 function paint() {
   ink.clearRect(0, 0, 920, 920);
   ink.lineJoin = ink.lineCap = 'round';
@@ -223,32 +239,120 @@ function paint() {
     if (pts.length < 2) return;
     ink.beginPath(); pts.forEach(p => ink.lineTo(...p)); ink.strokeStyle = color; ink.lineWidth = width; ink.stroke();
   };
-  line(stroke, '#c9ccd4', 14);
-  if (route) { line(route.route, '#17191f', 5); line(route.route.slice(0, done + 1), '#ff6b2c', 9); }
-  if (stroke.length) {
-    const [x, y] = stroke[0];
+  const photo = DRAW.mode === 'imagen';
+  if (!photo) line(stroke, '#c9ccd4', 14);
+  else if (toned) {
+    ink.globalAlpha = route ? 0.25 : 1; ink.imageSmoothingEnabled = false;
+    ink.drawImage(toned, ...frame()); ink.globalAlpha = 1;
+  }
+  // En las imágenes la línea se ve con el grosor de un rotulador de 1 mm.
+  const pen = photo ? Math.max(1.5, 880 / (DRAW.size * 10)) : 5;
+  if (route) { line(route.route, '#17191f', pen); line(route.route.slice(0, done + 1), '#ff6b2c', photo ? pen * 1.5 : 9); }
+  const start = photo ? route?.route[0] : stroke[0];
+  if (start) {
+    const [x, y] = start;
     ink.fillStyle = ink.strokeStyle = '#ff6b2c'; ink.lineWidth = 6;
     ink.beginPath(); ink.arc(x, y, 13, 0, 7); ink.fill();
     ink.beginPath(); ink.moveTo(x, y); ink.lineTo(x, y - 60); ink.moveTo(x - 16, y - 42); ink.lineTo(x, y - 62); ink.lineTo(x + 16, y - 42); ink.stroke();
-  } else {
-    ink.fillStyle = '#5c5f68'; ink.font = '600 40px system-ui'; ink.textAlign = 'center'; ink.fillText('Dibuja aquí', 460, 470);
+  } else if (!photo || !picture) {
+    ink.fillStyle = '#5c5f68'; ink.font = '600 40px system-ui'; ink.textAlign = 'center'; ink.fillText(photo ? 'Elige una imagen' : 'Dibuja aquí', 460, 470);
   }
 }
+let picture = null, toned = null, planTimer = 0;
+const STYLES = {
+  zigzag: 'Recorre la imagen por líneas y hace zigzag en lo oscuro. Admite grises, pero son muchos giros.',
+  contorno: 'Dibuja solo los bordes. Es el más rápido. Las zonas separadas quedan unidas por una línea fina.',
+  relleno: 'Dibuja los bordes y rellena lo negro con líneas paralelas a ellos.',
+};
+const SLIDERS = ['size', 'detail', 'pen', 'turn', 'mid', 'contrast', 'tones', 'sep'];
+// Sitio de la imagen dentro del papel: x, y, ancho, alto.
+const frame = () => { const k = 880 / Math.max(picture.w, picture.h); return [460 - picture.w * k / 2, 460 - picture.h * k / 2, picture.w * k, picture.h * k]; };
+function tint(p) {
+  const c = document.createElement('canvas'); c.width = p.w; c.height = p.h;
+  const x = c.getContext('2d'), d = x.createImageData(p.w, p.h);
+  p.tone.forEach((t, i) => { d.data.fill(255 - Math.round(255 * t / (p.tones - 1)), 4 * i, 4 * i + 3); d.data[4 * i + 3] = 255; });
+  x.putImageData(d, 0, 0); return c;
+}
+// Enseña enseguida el blanco y negro y calcula el recorrido cuando se deja de ajustar.
+function planPicture() {
+  clearTimeout(planTimer); route = toned = null;
+  if (!picture) return;
+  const fill = DRAW.style === 'relleno';
+  const p = posterize(picture.gray, picture.w, picture.h, { contrast: DRAW.contrast / 100, mid: DRAW.mid / 100, tones: fill ? 2 : DRAW.tones, invert: DRAW.invert, smooth: DRAW.style === 'zigzag' ? 1 : 5 - DRAW.detail });
+  toned = tint(p);
+  planTimer = setTimeout(() => {
+    const tolerance = DETAIL[DRAW.detail - 1] / 2, [x, y, w] = frame(), k = w / picture.w;
+    const pts = trace(p, { style: DRAW.style, size: DRAW.size * 10, sep: DRAW.sep, tolerance }).map(q => [x + q[0] * k, y + q[1] * k]);
+    const b = bounds(pts), size = Math.max(b.w, b.h) * DRAW.size * 10 / 880;
+    route = pts.length > 1 ? plan(pts, { size, tolerance: DRAW.style === 'zigzag' ? 0.2 : tolerance, turnFactor: 1 + DRAW.turn / 100, maxMoves: Infinity, minMove: 2 }) : null;
+    info(); paint(); refresh();
+  }, 300);
+}
+function info() {
+  const cm = v => (v / 10).toLocaleString('es-ES', { maximumFractionDigits: 1 });
+  let t = 'Todavía no hay ningún dibujo.';
+  if (route) {
+    t = `Ocupa ${cm(route.width)} × ${cm(route.height)} cm. Línea de ${cm(route.length)} cm en ${route.moves.length} tramos.`;
+    if (route.moves.length > 1000) t += ' Son muchos: tardará bastante y los errores se sumarán. Para reducirlos, prueba con Contorno, menos tamaño o más separación.';
+  } else if (DRAW.mode === 'imagen' && picture) t = 'Con estos ajustes no queda nada que dibujar. Prueba a mover el punto medio.';
+  $('drawInfo').textContent = t;
+}
 function replan() {
-  for (const k of ['size', 'detail', 'pen', 'turn']) DRAW[k] = Number($(k).value);
+  for (const k of SLIDERS) DRAW[k] = Number($(k).value);
+  DRAW.invert = $('invert').checked;
+  const photo = DRAW.mode === 'imagen';
+  document.querySelectorAll('#dibujo .photo').forEach(x => { x.hidden = !photo; });
+  document.querySelectorAll('#dibujo .hand').forEach(x => { x.hidden = photo; });
+  paper.classList.toggle('still', photo);
+  paper.setAttribute('aria-label', photo ? 'Vista previa del recorrido' : 'Zona para dibujar con el dedo');
+  document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === DRAW.mode));
+  document.querySelectorAll('#styles button').forEach(b => b.setAttribute('aria-pressed', b.dataset.style === DRAW.style));
+  $('styleNote').textContent = STYLES[DRAW.style];
+  $('detailBox').hidden = photo && DRAW.style === 'zigzag';
+  $('tonesBox').hidden = DRAW.style === 'relleno'; $('sepBox').hidden = DRAW.style === 'contorno';
+  $('drawClear').hidden = photo;
+  $('midOut').textContent = `${DRAW.mid} %`; $('contrastOut').textContent = `${DRAW.contrast} %`;
+  $('tonesOut').textContent = DRAW.tones === 2 ? 'blanco y negro' : DRAW.tones; $('sepOut').textContent = `${DRAW.sep} mm`;
   store.set('draw', DRAW);
   $('sizeOut').textContent = `${DRAW.size} cm`; $('detailOut').textContent = DRAW.detail;
   $('penOut').textContent = `${DRAW.pen} %`; $('turnOut').textContent = `${DRAW.turn > 0 ? '+' : ''}${DRAW.turn} %`;
   done = 0;
-  route = drawing_ ? null : plan(stroke, { size: DRAW.size * 10, tolerance: DETAIL[DRAW.detail - 1], turnFactor: 1 + DRAW.turn / 100 });
-  const cm = v => (v / 10).toLocaleString('es-ES', { maximumFractionDigits: 1 });
-  $('drawInfo').textContent = route ? `Ocupa ${cm(route.width)} × ${cm(route.height)} cm. Línea de ${cm(route.length)} cm en ${route.moves.length} tramos.` : 'Todavía no hay ningún dibujo.';
+  if (photo) planPicture();
+  else clearTimeout(planTimer), route = drawing_ != null ? null : plan(stroke, { size: DRAW.size * 10, tolerance: DETAIL[DRAW.detail - 1], turnFactor: 1 + DRAW.turn / 100 });
+  if (photo && picture) $('drawInfo').textContent = 'Calculando el recorrido…'; else info();
   paint(); refresh();
 }
-for (const k of ['size', 'detail', 'pen', 'turn']) { $(k).value = DRAW[k]; $(k).oninput = () => { if (!busy) replan(); else $(k).value = DRAW[k]; }; }
+function choose(key, value) { if (!busy) { DRAW[key] = value; replan(); } }
+document.querySelectorAll('#modes button').forEach(b => { b.onclick = () => choose('mode', b.dataset.mode); });
+document.querySelectorAll('#styles button').forEach(b => { b.onclick = () => choose('style', b.dataset.style); });
+$('invert').checked = DRAW.invert;
+$('invert').onchange = () => { if (!busy) replan(); else $('invert').checked = DRAW.invert; };
+async function loadPicture(url) {
+  const img = new Image(); img.src = url; await img.decode();
+  // Algunos SVG no declaran tamaño.
+  const iw = img.naturalWidth || 300, ih = img.naturalHeight || 300, k = 240 / Math.max(iw, ih);
+  const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(iw * k)); c.height = Math.max(1, Math.round(ih * k));
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height);
+  const { data } = x.getImageData(0, 0, c.width, c.height);
+  picture = { w: c.width, h: c.height, gray: Float32Array.from({ length: c.width * c.height }, (_, i) => (0.299 * data[4 * i] + 0.587 * data[4 * i + 1] + 0.114 * data[4 * i + 2]) / 255) };
+  return c;
+}
+$('pick').onclick = () => { if (!busy) $('file').click(); };
+$('file').onchange = async () => {
+  const f = $('file').files[0]; $('file').value = '';
+  if (!f || busy) return;
+  const url = URL.createObjectURL(f);
+  try { store.set('picture', (await loadPicture(url)).toDataURL('image/png')); status('Imagen lista. Ajústala y mira el recorrido.'); }
+  catch (e) { log(`FALLO al abrir la imagen: ${e.message}`); status('No se ha podido abrir esa imagen. Prueba con un JPG o un PNG.'); }
+  finally { URL.revokeObjectURL(url); }
+  if (!busy) replan();
+};
+{ const old = store.get('picture', null); if (old) loadPicture(old).then(() => { if (!busy) replan(); }, () => {}); }
+for (const k of SLIDERS) { $(k).value = DRAW[k]; $(k).oninput = () => { if (!busy) replan(); else $(k).value = DRAW[k]; }; }
 const spot = e => { const r = paper.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top].map(v => Math.round(Math.max(0, Math.min(1, v / r.width)) * 9200) / 10); };
 paper.onpointerdown = e => {
-  if (busy || drawing_ != null) return;
+  if (busy || drawing_ != null || DRAW.mode === 'imagen') return;
   e.preventDefault(); paper.setPointerCapture(e.pointerId);
   drawing_ = e.pointerId; stroke = [spot(e)]; replan();
 };
@@ -272,10 +376,16 @@ $('drawNow').onclick = () => attempt('Dibujar', async () => {
   const { moves } = route, v = DRAW.pen;
   log(`--- Dibujo de ${moves.length} tramos, ${DRAW.size} cm, velocidad ${v}, giro ${DRAW.turn} %`);
   done = 0; paint();
+  // Si la pantalla se apaga, el móvil deja de mandar órdenes y el dibujo se queda a medias.
+  let awake = null;
+  const stayAwake = async () => { if (!document.hidden) awake = await navigator.wakeLock?.request('screen').catch(() => null); };
+  await stayAwake(); document.addEventListener('visibilitychange', stayAwake);
+  const began = Date.now();
   try {
     const step = (...a) => { if (stopped) throw new Error('Detenido'); return bot.run(...a); };
     for (const [turn, mm] of moves) {
-      status(`Dibujando… tramo ${done + 1} de ${moves.length}`); progress(done / moves.length);
+      const min = Math.ceil((Date.now() - began) / done * (moves.length - done) / 60000);
+      status(`Dibujando… tramo ${done + 1} de ${moves.length}${done > 9 ? `. Quedan unos ${min} min` : ''}`); progress(done / moves.length);
       if (turn) await step(`motion.move_raw_angle(${turn}, ${v}, True)`, 1, 30000, done > 2);
       await step(`motion.move_raw_position(${mm}, ${v}, True)`, 0, 60000, done > 2);
       done++; paint();
@@ -284,7 +394,7 @@ $('drawNow').onclick = () => attempt('Dibujar', async () => {
   } catch (e) {
     if (stopped) return `Parado en el tramo ${done + 1} de ${moves.length}.`;
     throw e;
-  }
+  } finally { document.removeEventListener('visibilitychange', stayAwake); awake?.release().catch(() => {}); }
   log('Dibujo terminado');
   return 'Dibujo terminado. Levanta el rotulador.';
 });

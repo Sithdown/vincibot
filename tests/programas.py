@@ -1,6 +1,6 @@
 """Ejecuta cada programa contra un robot falso: triangulo, unos segundos y circulo."""
 import itertools, json, subprocess, sys, types, random
-JS = """import('./docs/programas.js').then(({PROGRAMS,TEMPLATE,MOTOR_MODULE,drawing})=>{const o=[['modulo',MOTOR_MODULE],['plantilla',TEMPLATE],['dibujo',drawing([[0,100],[-90,50],[45,3]],40)],['dibujo de un tramo',drawing([[0,100]],40)]];
+JS = """import('./docs/programas.js').then(({PROGRAMS,TEMPLATE,MOTOR_MODULE,drawing})=>{const o=[['modulo',MOTOR_MODULE],['plantilla',TEMPLATE],['dibujo',drawing([[0,100],[-90,50],[45,3]],40)],['dibujo largo',drawing(Array.from({length:900},(_,i)=>[i%397-198,i+1]),40)],['dibujo de un tramo',drawing([[0,100]],40)]];
 for(const p of PROGRAMS)for(const f of['min','def','max'])o.push([p.id+' '+f,p.code(Object.fromEntries(p.params.map(q=>[q.key,q[f]])))]);console.log(JSON.stringify(o))})"""
 progs = json.loads(subprocess.run(['node', '-e', JS], capture_output=True, check=True).stdout)
 EFFECTS = {'police car', 'ambulance', 'fire engine', 'train', 'train whistle', 'boat whistle', 'aircraft', 'automobile'}
